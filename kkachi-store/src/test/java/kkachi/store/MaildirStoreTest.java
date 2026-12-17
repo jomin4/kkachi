@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 import kkachi.common.MailAddress;
@@ -124,5 +125,44 @@ class MaildirStoreTest {
         assertThat(paths.get(0).getFileName().toString()).isNotEqualTo(taken);
         assertThat(Files.readAllBytes(paths.get(0))).startsWith(ascii("Return-Path: <s@other.test>"));
         assertThat(list(root.resolve("kkachi.test/alice/tmp"))).isEmpty();
+    }
+
+    private static final Clock FIXED = Clock.fixed(Instant.ofEpochSecond(1734420000, 482_913_000), ZoneOffset.UTC);
+
+    @Test
+    void failedFsyncOfNewDirectoryFailsTheDelivery(@TempDir Path root) throws Exception {
+        MaildirStore failing = new MaildirStore(root, new MaildirNames(FIXED, 5124, "mail.kkachi.test"),
+                dir -> {
+                    if (dir.getFileName().toString().equals("new")) {
+                        throw new IOException("fsync failed");
+                    }
+                });
+
+        assertThatThrownBy(() -> failing.deliver(delivery("s@other.test",
+                copy("alice", "kkachi.test", "Received: x\r\n"))))
+                .isInstanceOf(MailStoreException.class)
+                .hasMessageContaining("fsync failed");
+
+        Path alice = root.resolve("kkachi.test").resolve("alice");
+        assertThat(list(alice.resolve("new"))).isEmpty();
+        assertThat(list(alice.resolve("tmp"))).isEmpty();
+    }
+
+    @Test
+    void newlyCreatedDirectoriesHaveTheirParentsSynced(@TempDir Path root) throws Exception {
+        List<Path> synced = new ArrayList<>();
+        MaildirStore store = new MaildirStore(root, new MaildirNames(FIXED, 5124, "mail.kkachi.test"),
+                synced::add);
+        Path domain = root.resolve("kkachi.test");
+        Path user = domain.resolve("alice");
+
+        store.deliver(delivery("s@other.test", copy("alice", "kkachi.test", "Received: x\r\n")));
+        // domain and user dir are new (parents: root, domain); tmp, new, cur are new (parent: user)
+        assertThat(synced).contains(root, domain, user, user.resolve("new"));
+
+        synced.clear();
+        store.deliver(delivery("s@other.test", copy("alice", "kkachi.test", "Received: x\r\n")));
+        // nothing new was created: only the rename into new/ is synced
+        assertThat(synced).containsExactly(user.resolve("new"));
     }
 }

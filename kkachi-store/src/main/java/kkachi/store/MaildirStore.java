@@ -26,17 +26,33 @@ public final class MaildirStore implements MailStore {
 
     private static final Logger LOG = Logger.getLogger("local");
     private static final int MAX_NAME_ATTEMPTS = 5;
+    /** Windows cannot open a directory as a FileChannel, so directory fsync is skipped there (spec 7.2). */
+    private static final boolean WINDOWS =
+            System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
 
     private final Path mailRoot;
     private final MaildirNames names;
+    private final DirectorySync sync;
 
     public MaildirStore(Path mailRoot, String hostname) {
         this(mailRoot, new MaildirNames(Clock.systemUTC(), ProcessHandle.current().pid(), hostname));
     }
 
     MaildirStore(Path mailRoot, MaildirNames names) {
+        this(mailRoot, names, MaildirStore::fsyncDirectory);
+    }
+
+    /** Test seam: {@code sync} replaces the directory fsync. */
+    MaildirStore(Path mailRoot, MaildirNames names, DirectorySync sync) {
         this.mailRoot = mailRoot;
         this.names = names;
+        this.sync = sync;
+    }
+
+    /** Makes a directory's entries (renames, new subdirectories) durable. */
+    @FunctionalInterface
+    interface DirectorySync {
+        void sync(Path dir) throws IOException;
     }
 
     /** A copy that is written in tmp/ and may later be moved to new/. */
@@ -69,7 +85,7 @@ public final class MaildirStore implements MailStore {
                 newDirs.add(p.newDir);
             }
             for (Path dir : newDirs) {
-                syncDirectory(dir);
+                sync.sync(dir); // spec 7.2.2: the rename must survive a power loss too
             }
         } catch (IOException | RuntimeException e) {
             MailStoreException failure = new MailStoreException("could not store message: " + e.getMessage(), e);
@@ -88,14 +104,14 @@ public final class MaildirStore implements MailStore {
 
     private void prepare(Delivery delivery, RecipientCopy copy, List<Prepared> prepared) throws IOException {
         MailAddress rcpt = copy.recipient();
-        Path userDir = mailRoot
-                .resolve(rcpt.domain().toLowerCase(Locale.ROOT))
-                .resolve(rcpt.localPart().toLowerCase(Locale.ROOT));
+        Path domainDir = mailRoot.resolve(rcpt.domain().toLowerCase(Locale.ROOT));
+        Path userDir = domainDir.resolve(rcpt.localPart().toLowerCase(Locale.ROOT));
         Path tmpDir = userDir.resolve("tmp");
         Path newDir = userDir.resolve("new");
-        Files.createDirectories(tmpDir);
-        Files.createDirectories(newDir);
-        Files.createDirectories(userDir.resolve("cur"));
+        Files.createDirectories(mailRoot);
+        for (Path dir : List.of(domainDir, userDir, tmpDir, newDir, userDir.resolve("cur"))) {
+            ensureDirectory(dir);
+        }
 
         // spec 7.4: Return-Path line + trace headers + message, nothing else touched.
         byte[] returnPath = ("Return-Path: <" + delivery.reversePath() + ">\r\n")
@@ -147,12 +163,29 @@ public final class MaildirStore implements MailStore {
         }
     }
 
-    /** Persists the directory entry of the rename. Not supported on Windows, so failures are ignored. */
-    private static void syncDirectory(Path dir) {
+    /** Creates {@code dir} if missing and then makes its entry in the parent durable. */
+    private void ensureDirectory(Path dir) throws IOException {
+        if (Files.isDirectory(dir)) {
+            return;
+        }
+        try {
+            Files.createDirectory(dir);
+        } catch (FileAlreadyExistsException e) {
+            if (!Files.isDirectory(dir)) {
+                throw e; // a plain file is in the way
+            }
+            return; // another session created it at the same moment
+        }
+        sync.sync(dir.getParent());
+    }
+
+    /** fsync of a directory; errors fail the delivery, except on Windows where it is skipped. */
+    private static void fsyncDirectory(Path dir) throws IOException {
+        if (WINDOWS) {
+            return;
+        }
         try (FileChannel ch = FileChannel.open(dir, StandardOpenOption.READ)) {
             ch.force(true);
-        } catch (IOException ignored) {
-            // Windows refuses to open directories; nothing more can be done there.
         }
     }
 
