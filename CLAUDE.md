@@ -37,10 +37,16 @@ Java 로 다시 만드는 **학습용 미니 메일서버**입니다. 운영용�
 - 커밋 메시지는 Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`).
 - 버전을 마칠 때 `CHANGELOG.md`, README 로드맵 체크박스, README "빠른 시작" 을 갱신합니다.
 
-## 아직 정하지 않은 것
+## 빌드와 구조 (v0.1 에서 결정됨)
 
-빌드 도구, Java 버전, 모듈 구조, CI 는 v0.1 brainstorming 에서 정합니다.
-CI(GitHub Actions)는 빌드 도구가 정해진 뒤 `.github/workflows/` 에 추가합니다.
+- 빌드: Gradle wrapper + Kotlin DSL. 공통 설정은 `buildSrc` 의 `kkachi.java-conventions` 플러그인 (`-Xlint:all -Werror`).
+  `./gradlew build` (Windows: `.\gradlew.bat build`) 가 모든 테스트를 돌립니다.
+- Java 25 (Temurin). 연결마다 가상 스레드 하나, 블로킹 I/O.
+- 모듈: `kkachi-common` → `kkachi-store` → `kkachi-smtp` → `kkachi-server` (오른쪽이 왼쪽에 의존).
+  SMTP 테스트 도우미(`SmtpTestClient`, `SmtpServerFixture`)는 `kkachi-smtp` 의 testFixtures 에 있습니다.
+- 테스트: JUnit Jupiter + AssertJ.
+- CI: `.github/workflows/build.yml` (GitHub Actions, `./gradlew build`). GitHub 레포를 만든 뒤부터 동작합니다.
+- 자세한 결정 근거: `docs/superpowers/specs/2026-12-17-v0.1-smtp-maildir-design.md`
 
 ## 레포 주인이 직접 바꿀 곳
 
