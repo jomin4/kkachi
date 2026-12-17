@@ -95,6 +95,8 @@ ls data/maildir/kkachi.test/alice/new/
 head data/maildir/kkachi.test/alice/new/*
 ```
 
+Windows PowerShell 에서는 `head` 대신 `Get-Content data/maildir/kkachi.test/alice/new/* -TotalCount 8` 을 씁니다.
+
 파일 맨 위에 서버가 붙인 `Return-Path:` 와 `Received:` 헤더가 있고, 그 아래에 보낸 메일이 그대로 있습니다.
 
 **5. 외부 도메인은 거부되는지 확인** (오픈 릴레이 방지)
@@ -143,6 +145,8 @@ $ nc -C 127.0.0.1 2525
 221 2.0.0 Bye
 ```
 
+응답을 기다리지 않고 계속 보내는 클라이언트는, `DATA` 가 거부된 뒤 보낸 본문 줄이 명령으로 읽혀 로그에 남을 수 있습니다. (Postfix 도 같습니다.)
+
 ### 설정
 
 `config/kkachi.conf` 는 Postfix `main.cf` 처럼 `이름 = 값` 형식입니다. 바꾼 뒤에는 서버를 다시 시작해야 적용됩니다.
@@ -153,7 +157,7 @@ $ nc -C 127.0.0.1 2525
 | `mydestination` | (필수) | 메일을 받을 도메인, 쉼표로 구분 |
 | `inet_interfaces` | `127.0.0.1` | 바인드 주소 |
 | `smtpd_port` | `2525` | SMTP 포트 |
-| `message_size_limit` | `10240000` | 메일 최대 크기(바이트) |
+| `message_size_limit` | `10240000` | 메일 최대 크기(바이트), 최대 `1073741824` (1 GiB) |
 | `smtpd_recipient_limit` | `100` | 한 메일의 최대 수신자 수 |
 | `smtpd_timeout` | `300` | 명령을 기다리는 최대 시간 (`300s` · `5m` · `1h` 도 가능) |
 | `mail_root` | `./data/maildir` | Maildir 최상위 폴더 |
