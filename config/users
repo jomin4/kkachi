@@ -1,0 +1,5 @@
+# address:password   (비밀번호 칸은 v0.2 까지 비워 둡니다)
+# 한 줄에 한 사용자. mydestination 의 도메인마다 postmaster 가 꼭 있어야 합니다.
+alice@kkachi.test:
+bob@kkachi.test:
+postmaster@kkachi.test:

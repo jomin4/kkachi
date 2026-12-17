@@ -1,0 +1,181 @@
+package kkachi.server;
+
+import java.io.IOException;
+import java.io.StringReader;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.Properties;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import kkachi.common.ConfigException;
+import kkachi.common.MailAddress;
+import kkachi.common.PasswdFileUserDirectory;
+import kkachi.smtp.SmtpConfig;
+
+/**
+ * Resolved settings of kkachi.conf (spec 6.2). Relative paths stay relative to the
+ * working directory (spec 6.1).
+ */
+public record KkachiConfig(
+        String myhostname,
+        List<String> mydestination,
+        InetAddress inetInterfaces,
+        int smtpdPort,
+        long messageSizeLimit,
+        int smtpdRecipientLimit,
+        Duration smtpdTimeout,
+        Path mailRoot,
+        Path usersFile,
+        Optional<Path> logFile) {
+
+    private static final char BOM = '\uFEFF';
+    private static final Set<String> KNOWN_KEYS = Set.of(
+            "myhostname", "mydestination", "inet_interfaces", "smtpd_port",
+            "message_size_limit", "smtpd_recipient_limit", "smtpd_timeout",
+            "mail_root", "users_file", "log_file");
+    private static final Pattern IPV4 = Pattern.compile("(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})");
+    private static final Pattern IPV6 = Pattern.compile("[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*");
+    private static final Pattern TIMEOUT = Pattern.compile("(\\d+)([smh]?)");
+    private static final Duration MAX_TIMEOUT = Duration.ofHours(24);
+
+    /** Reads kkachi.conf as UTF-8 (BOM and CRLF tolerated) and validates every value. */
+    public static KkachiConfig load(Path confFile) throws IOException {
+        String content = new String(Files.readAllBytes(confFile), StandardCharsets.UTF_8);
+        if (!content.isEmpty() && content.charAt(0) == BOM) {
+            content = content.substring(1);
+        }
+        Properties props = new Properties();
+        props.load(new StringReader(content));
+        String name = confFile.toString();
+
+        for (String key : props.stringPropertyNames()) {
+            if (!KNOWN_KEYS.contains(key.strip())) {
+                throw error(name, key, "unknown key");
+            }
+        }
+        Properties p = new Properties();
+        for (String key : props.stringPropertyNames()) {
+            p.setProperty(key.strip(), props.getProperty(key).strip());
+        }
+
+        String destinations = p.getProperty("mydestination", "");
+        if (destinations.isEmpty()) {
+            throw error(name, "mydestination", "required and must not be empty");
+        }
+        List<String> mydestination = Arrays.stream(destinations.split(","))
+                .map(s -> s.strip().toLowerCase(Locale.ROOT))
+                .filter(s -> !s.isEmpty())
+                .distinct()
+                .toList();
+        if (mydestination.isEmpty()) {
+            throw error(name, "mydestination", "required and must not be empty");
+        }
+
+        String logFile = p.getProperty("log_file", "");
+        return new KkachiConfig(
+                p.getProperty("myhostname", "localhost"),
+                mydestination,
+                parseInterface(name, p.getProperty("inet_interfaces", "127.0.0.1")),
+                (int) number(name, p, "smtpd_port", 2525, 0, 65535),
+                number(name, p, "message_size_limit", 10240000L, 1, Long.MAX_VALUE),
+                (int) number(name, p, "smtpd_recipient_limit", 100, 1, Integer.MAX_VALUE),
+                timeout(name, p.getProperty("smtpd_timeout", "300")),
+                Path.of(p.getProperty("mail_root", "./data/maildir")),
+                Path.of(p.getProperty("users_file", "./config/users")),
+                logFile.isEmpty() ? Optional.empty() : Optional.of(Path.of(logFile)));
+    }
+
+    /** Loads the users file and checks domains and postmaster against mydestination (spec 6.3). */
+    public PasswdFileUserDirectory loadUsers() throws IOException {
+        PasswdFileUserDirectory users = PasswdFileUserDirectory.load(usersFile);
+        String file = usersFile.toString();
+        for (MailAddress address : users.users()) {
+            if (!mydestination.contains(address.domain().toLowerCase(Locale.ROOT))) {
+                throw new ConfigException(file + ": " + address + ": domain is not in mydestination");
+            }
+        }
+        for (String domain : mydestination) {
+            // RFC 5321 section 4.5.1: postmaster must be accepted for every local domain.
+            String postmaster = "postmaster@" + domain;
+            if (users.users().stream().noneMatch(a -> a.key().equals(postmaster))) {
+                throw new ConfigException(file + ": missing required user " + postmaster);
+            }
+        }
+        return users;
+    }
+
+    public SmtpConfig toSmtpConfig() {
+        return new SmtpConfig(myhostname, inetInterfaces, smtpdPort, messageSizeLimit,
+                smtpdTimeout, mydestination.get(0));
+    }
+
+    private static ConfigException error(String file, String key, String reason) {
+        return new ConfigException(file + ": " + key + ": " + reason);
+    }
+
+    private static long number(String file, Properties p, String key, long def, long min, long max) {
+        String text = p.getProperty(key);
+        if (text == null) {
+            return def;
+        }
+        long value;
+        try {
+            value = Long.parseLong(text);
+        } catch (NumberFormatException e) {
+            throw new ConfigException(file + ": " + key + ": not a number \"" + text + "\"", e);
+        }
+        if (value < min || value > max) {
+            throw error(file, key, "must be between " + min + " and " + max);
+        }
+        return value;
+    }
+
+    /** Postfix style: plain seconds, or a number with s, m or h suffix. */
+    private static Duration timeout(String file, String text) {
+        Matcher m = TIMEOUT.matcher(text);
+        if (!m.matches() || m.group(1).length() > 9) {
+            throw error(file, "smtpd_timeout", "expected seconds or a number with s/m/h, got \"" + text + "\"");
+        }
+        long n = Long.parseLong(m.group(1));
+        Duration d = switch (m.group(2)) {
+            case "m" -> Duration.ofMinutes(n);
+            case "h" -> Duration.ofHours(n);
+            default -> Duration.ofSeconds(n);
+        };
+        if (d.compareTo(Duration.ofSeconds(1)) < 0 || d.compareTo(MAX_TIMEOUT) > 0) {
+            throw error(file, "smtpd_timeout", "must be between 1s and 24h");
+        }
+        return d;
+    }
+
+    /** Accepts only IP literals so that no DNS lookup can happen at startup. */
+    private static InetAddress parseInterface(String file, String text) {
+        boolean literal = IPV6.matcher(text).matches();
+        Matcher m = IPV4.matcher(text);
+        if (m.matches()) {
+            literal = true;
+            for (int i = 1; i <= 4; i++) {
+                if (Integer.parseInt(m.group(i)) > 255) {
+                    literal = false;
+                }
+            }
+        }
+        if (!literal) {
+            throw error(file, "inet_interfaces", "must be an IPv4 or IPv6 address, got \"" + text + "\"");
+        }
+        try {
+            return InetAddress.getByName(text);
+        } catch (UnknownHostException e) {
+            throw new ConfigException(file + ": inet_interfaces: invalid address \"" + text + "\"", e);
+        }
+    }
+}

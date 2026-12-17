@@ -30,3 +30,8 @@ tasks.jar {
         configurations.runtimeClasspath.get().map { if (it.isDirectory) it else zipTree(it) }
     })
 }
+
+// Tests run in the module directory; tell them where the repo root (example config) is.
+tasks.test {
+    systemProperty("kkachi.rootDir", rootDir.absolutePath)
+}
