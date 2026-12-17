@@ -98,7 +98,7 @@ final class SmtpSession implements Runnable {
             }
             commandCount++;
             String text = line.get();
-            LOG.info(() -> "[" + id + "] < " + text);
+            LOG.info(() -> "[" + id + "] < " + escapeControls(text));
             if (!dispatch(text)) {
                 return;
             }
@@ -361,6 +361,20 @@ final class SmtpSession implements Runnable {
         } catch (IOException e) {
             LOG.log(Level.FINE, "[{0}] close failed: {1}", new Object[] {id, e});
         }
+    }
+
+    /** Client text goes to the log: escape control chars (CR, ESC, ...) as {@code \xNN}. */
+    private static String escapeControls(String text) {
+        StringBuilder sb = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c < 0x20 || c == 0x7F) {
+                sb.append(String.format("\\x%02x", (int) c));
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
     }
 
     private static String describePeer(Socket socket) {

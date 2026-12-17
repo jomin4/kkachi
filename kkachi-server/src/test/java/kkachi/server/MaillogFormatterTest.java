@@ -37,4 +37,20 @@ class MaillogFormatterTest {
         String text = new MaillogFormatter().format(r);
         assertThat(text).contains(" ERROR kkachi: boom").contains("IllegalStateException: bad");
     }
+
+    @Test
+    void escapesControlCharactersInMessage() {
+        String line = new MaillogFormatter()
+                .format(record(Level.INFO, "smtpd", "[c1] < NOOP\r\u001b[2J\u0000\u007f\tx"));
+        assertThat(line).endsWith("smtpd[c1] < NOOP\\x0d\\x1b[2J\\x00\\x7f\\x09x" + System.lineSeparator());
+    }
+
+    @Test
+    void keepsStackTraceLineBreaks() {
+        LogRecord r = record(Level.SEVERE, "kkachi", ": boom");
+        r.setThrown(new IllegalStateException("bad"));
+        String text = new MaillogFormatter().format(r);
+        assertThat(text).contains(": boom" + System.lineSeparator() + "java.lang.IllegalStateException: bad");
+        assertThat(text.lines().count()).isGreaterThan(2);
+    }
 }

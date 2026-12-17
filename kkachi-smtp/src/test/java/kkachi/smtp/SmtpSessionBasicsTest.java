@@ -5,6 +5,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -240,5 +245,33 @@ class SmtpSessionBasicsTest {
             Thread.sleep(3000); // let the server's send buffer fill up
             assertTimeoutPreemptively(Duration.ofSeconds(5), () -> fixture.server().close());
         }
+    }
+
+    @Test
+    void controlCharactersInCommandAreEscapedInLog() {
+        List<String> messages = new CopyOnWriteArrayList<>();
+        Handler capture = new Handler() {
+            @Override
+            public void publish(LogRecord r) {
+                messages.add(r.getMessage());
+            }
+
+            @Override
+            public void flush() {}
+
+            @Override
+            public void close() {}
+        };
+        Logger smtpd = Logger.getLogger("smtpd");
+        smtpd.addHandler(capture);
+        try (SmtpTestClient c = fixture.connect()) {
+            c.readReply();
+            c.send("NOOP\r\u001b[2J\r\n");
+            assertThat(c.readReply()).startsWith("500 5.5.2");
+        } finally {
+            smtpd.removeHandler(capture);
+        }
+        assertThat(messages).anySatisfy(m -> assertThat(m).endsWith("< NOOP\\x0d\\x1b[2J"));
+        assertThat(messages).allSatisfy(m -> assertThat(m).doesNotContain("\r", "\u001b"));
     }
 }
