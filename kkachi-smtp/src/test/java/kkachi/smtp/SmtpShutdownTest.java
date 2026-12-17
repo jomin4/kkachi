@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -22,7 +24,7 @@ import kkachi.store.MaildirStore;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** Graceful shutdown while a delivery is in progress (spec 7.5, 8.1). */
+/** Server lifecycle: graceful shutdown during a delivery (spec 7.5, 8.1) and the accept loop. */
 class SmtpShutdownTest {
 
     private static final String MSG = "Subject: hi\r\n\r\nhello\r\n.\r\n";
@@ -186,5 +188,37 @@ class SmtpShutdownTest {
         SmtpSession session = new SmtpSession(new StuckSocket(), "c1", config, policy,
                 d -> List.of(), s -> {});
         assertTimeoutPreemptively(Duration.ofSeconds(5), session::shutdown);
+    }
+
+    /** A listener whose first accept() fails, as with "too many open files". */
+    private static final class FlakyServerSocket extends ServerSocket {
+        private boolean failed;
+
+        FlakyServerSocket() throws IOException {
+            super(0, 50, InetAddress.getLoopbackAddress());
+        }
+
+        @Override
+        public Socket accept() throws IOException {
+            if (!failed) {
+                failed = true;
+                throw new IOException("Too many open files");
+            }
+            return super.accept();
+        }
+    }
+
+    @Test
+    void acceptLoopSurvivesAnAcceptError() {
+        assertTimeoutPreemptively(LIMIT, () -> {
+            SmtpConfig config = SmtpServerFixture.defaultConfig();
+            RecipientPolicy policy = new RecipientPolicy(Set.of("kkachi.test"), a -> true, 100);
+            try (SmtpServer server = new SmtpServer(config, policy, d -> List.of())) {
+                server.start(new FlakyServerSocket());
+                try (SmtpTestClient c = SmtpTestClient.connect(server.port())) {
+                    assertThat(c.readReply()).startsWith("220 ");
+                }
+            }
+        });
     }
 }

@@ -19,6 +19,8 @@ public final class SmtpServer implements AutoCloseable {
     private static final Logger LOG = Logger.getLogger("smtpd");
     /** Upper bound for {@link #close()} to wait for open sessions to end. */
     private static final Duration CLOSE_WAIT = Duration.ofSeconds(5);
+    /** Pause after a failed accept() before trying again. */
+    private static final long ACCEPT_RETRY_MILLIS = 100;
 
     private final SmtpConfig config;
     private final RecipientPolicy policy;
@@ -37,7 +39,11 @@ public final class SmtpServer implements AutoCloseable {
 
     /** Binds the listener and runs the accept loop on a virtual thread; returns at once. */
     public void start() throws IOException {
-        ServerSocket socket = new ServerSocket(config.port(), 50, config.bindAddress());
+        start(new ServerSocket(config.port(), 50, config.bindAddress()));
+    }
+
+    /** Runs the accept loop on an already bound listener (a seam for tests). */
+    void start(ServerSocket socket) {
         listener = socket;
         acceptThread = Thread.ofVirtual().name("smtp-accept").start(() -> acceptLoop(socket));
     }
@@ -53,10 +59,18 @@ public final class SmtpServer implements AutoCloseable {
             try {
                 client = socket.accept();
             } catch (IOException e) {
-                if (!socket.isClosed()) {
-                    LOG.log(Level.WARNING, "accept failed: {0}", e.toString());
+                if (socket.isClosed()) {
+                    return; // close() was called
                 }
-                return;
+                // e.g. too many open files: the listener is still fine, so pause and keep going
+                LOG.log(Level.WARNING, "accept failed: {0}", e.toString());
+                try {
+                    Thread.sleep(ACCEPT_RETRY_MILLIS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                continue;
             }
             SmtpSession session = new SmtpSession(
                     client, "c" + connectionCounter.incrementAndGet(), config, policy, store,
