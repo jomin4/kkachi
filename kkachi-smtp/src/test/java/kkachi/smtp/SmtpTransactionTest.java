@@ -227,6 +227,23 @@ class SmtpTransactionTest {
     }
 
     @Test
+    void smugglingAfterBareLfDotIsOneRejectedMessage() throws IOException {
+        try (SmtpTestClient c = greeted()) {
+            c.send("MAIL FROM:<s@other.test>\r\nRCPT TO:<alice@kkachi.test>\r\nDATA\r\n");
+            assertThat(c.readReply()).startsWith("250");
+            assertThat(c.readReply()).startsWith("250");
+            assertThat(c.readReply()).startsWith("354");
+            c.send("hello\n.\r\nMAIL FROM:<x@other.test>\r\nRCPT TO:<bob@kkachi.test>\r\nDATA\r\n"
+                    + "smuggled\r\n.\r\n");
+            assertThat(c.readReply()).startsWith("550 5.6.0 ");
+            // the very next reply must answer NOOP: nothing after the fake marker ran as a command
+            assertThat(cmd(c, "NOOP")).isEqualTo("250 2.0.0 Ok\r\n");
+        }
+        assertThat(files(newDir("alice"))).isEmpty();
+        assertThat(files(newDir("bob"))).isEmpty();
+    }
+
+    @Test
     void dotStuffedLineStored() throws IOException {
         try (SmtpTestClient c = greeted()) {
             sendMail(c, "alice@kkachi.test");

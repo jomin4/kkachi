@@ -101,4 +101,32 @@ class DataReaderTest {
         DataReader.read(in, 1000);
         assertThat(new String(in.readAllBytes(), StandardCharsets.US_ASCII)).isEqualTo("QUIT\r\n");
     }
+
+    /** Fake end markers (smuggling vectors) must not end the body early. */
+    private static void assertNotEndedEarly(String data, String expectedBody) throws IOException {
+        InputStream in = stream(data + "NOOP\r\n");
+        DataResult r = DataReader.read(in, 1000);
+        assertThat(text(r)).isEqualTo(expectedBody);
+        assertThat(r.bareCrOrLf()).isTrue();
+        assertThat(new String(in.readAllBytes(), StandardCharsets.US_ASCII)).isEqualTo("NOOP\r\n");
+    }
+
+    @Test
+    void lfDotCrlfIsNotEnd() throws IOException {
+        assertNotEndedEarly("a\n.\r\nMAIL FROM:<x@other.test>\r\n.\r\n",
+                "a\n.\r\nMAIL FROM:<x@other.test>\r\n");
+    }
+
+    @Test
+    void crlfDotLfIsNotEnd() throws IOException {
+        // the dot starts a CRLF line, so it is taken as stuffing; the LF after it is bare
+        assertNotEndedEarly("a\r\n.\nMAIL FROM:<x@other.test>\r\n.\r\n",
+                "a\r\n\nMAIL FROM:<x@other.test>\r\n");
+    }
+
+    @Test
+    void crDotCrlfIsNotEnd() throws IOException {
+        assertNotEndedEarly("a\r.\r\nMAIL FROM:<x@other.test>\r\n.\r\n",
+                "a\r.\r\nMAIL FROM:<x@other.test>\r\n");
+    }
 }

@@ -109,6 +109,26 @@ class OpenRelayTest {
     }
 
     @Test
+    void foreignRecipientInMixedTransactionIsNotStored() throws IOException {
+        try (SmtpTestClient c = greeted()) {
+            c.send("MAIL FROM:<s@other.test>\r\n");
+            assertThat(c.readReply()).startsWith("250 ");
+            c.send("RCPT TO:<alice@kkachi.test>\r\n");
+            assertThat(c.readReply()).startsWith("250 ");
+            c.send("RCPT TO:<victim@other.test>\r\n");
+            assertThat(c.readReply()).startsWith("554 5.7.1 ");
+            c.send("DATA\r\n");
+            assertThat(c.replyCode()).isEqualTo(354);
+            c.send("Subject: hi\r\n\r\nhello\r\n.\r\n");
+            assertThat(c.readReply()).startsWith("250 ");
+        }
+        try (Stream<Path> files = Files.list(mailRoot.resolve("kkachi.test/alice/new"))) {
+            assertThat(files.toList()).hasSize(1);
+        }
+        assertThat(mailRoot.resolve("other.test")).doesNotExist();
+    }
+
+    @Test
     void nullSenderCannotRelay() throws IOException {
         try (SmtpTestClient c = greeted()) {
             c.send("MAIL FROM:<>\r\n");
