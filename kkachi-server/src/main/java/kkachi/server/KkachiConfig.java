@@ -6,9 +6,11 @@ import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -53,9 +55,14 @@ public record KkachiConfig(
         if (!content.isEmpty() && content.charAt(0) == BOM) {
             content = content.substring(1);
         }
-        Properties props = new Properties();
-        props.load(new StringReader(content));
         String name = confFile.toString();
+        prescan(name, content);
+        Properties props = new Properties();
+        try {
+            props.load(new StringReader(content));
+        } catch (IllegalArgumentException e) {
+            throw new ConfigException(name + ": malformed escape sequence", e);
+        }
 
         for (String key : props.stringPropertyNames()) {
             if (!KNOWN_KEYS.contains(key.strip())) {
@@ -89,9 +96,9 @@ public record KkachiConfig(
                 number(name, p, "message_size_limit", 10240000L, 1, Long.MAX_VALUE),
                 (int) number(name, p, "smtpd_recipient_limit", 100, 1, Integer.MAX_VALUE),
                 timeout(name, p.getProperty("smtpd_timeout", "300")),
-                Path.of(p.getProperty("mail_root", "./data/maildir")),
-                Path.of(p.getProperty("users_file", "./config/users")),
-                logFile.isEmpty() ? Optional.empty() : Optional.of(Path.of(logFile)));
+                path(name, "mail_root", p.getProperty("mail_root", "./data/maildir")),
+                path(name, "users_file", p.getProperty("users_file", "./config/users")),
+                logFile.isEmpty() ? Optional.empty() : Optional.of(path(name, "log_file", logFile)));
     }
 
     /** Loads the users file and checks domains and postmaster against mydestination (spec 6.3). */
@@ -116,6 +123,41 @@ public record KkachiConfig(
     public SmtpConfig toSmtpConfig() {
         return new SmtpConfig(myhostname, inetInterfaces, smtpdPort, messageSizeLimit,
                 smtpdTimeout, mydestination.get(0));
+    }
+
+    /**
+     * Rejects what Properties would silently accept: backslashes (escapes, line continuation,
+     * Windows paths eaten) and repeated keys (last one would win).
+     */
+    private static void prescan(String file, String content) {
+        List<String> lines = content.lines().toList();
+        Set<String> seen = new HashSet<>();
+        for (int i = 0; i < lines.size(); i++) {
+            String line = lines.get(i).stripLeading();
+            if (line.isEmpty() || line.startsWith("#") || line.startsWith("!")) {
+                continue;
+            }
+            if (line.indexOf('\\') >= 0) {
+                throw new ConfigException(file + ":" + (i + 1)
+                        + ": backslash not allowed; use / as the path separator");
+            }
+            int end = 0;
+            while (end < line.length() && "=: \t\f".indexOf(line.charAt(end)) < 0) {
+                end++;
+            }
+            String key = line.substring(0, end);
+            if (!seen.add(key)) {
+                throw new ConfigException(file + ":" + (i + 1) + ": " + key + ": duplicate key");
+            }
+        }
+    }
+
+    private static Path path(String file, String key, String text) {
+        try {
+            return Path.of(text);
+        } catch (InvalidPathException e) {
+            throw new ConfigException(file + ": " + key + ": invalid path \"" + text + "\"", e);
+        }
     }
 
     private static ConfigException error(String file, String key, String reason) {

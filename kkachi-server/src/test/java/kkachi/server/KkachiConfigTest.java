@@ -170,6 +170,44 @@ class KkachiConfigTest {
     }
 
     @Test
+    void backslashInValueRejected(@TempDir Path d) {
+        assertThatThrownBy(() -> load(d, "mydestination = kkachi.test\nmail_root = C:\\data\\mail\n"))
+                .isInstanceOf(ConfigException.class)
+                .hasMessageContaining(":2:")
+                .hasMessageContaining("use /");
+        assertThatThrownBy(() -> load(d, "mydestination = kkachi.test\\\nsmtpd_port = 1\n"))
+                .isInstanceOf(ConfigException.class)
+                .hasMessageContaining("backslash");
+        assertThatThrownBy(() -> load(d, "mydestination = kkachi.test\nmyhostname = \\u12G4\n"))
+                .isInstanceOf(ConfigException.class)
+                .hasMessageContaining("backslash");
+    }
+
+    @Test
+    void backslashInCommentIsFine(@TempDir Path d) throws IOException {
+        KkachiConfig c = load(d, "# C:\\old\\path\n  ! also \\ comment\nmydestination = kkachi.test\n");
+
+        assertThat(c.mydestination()).containsExactly("kkachi.test");
+    }
+
+    @Test
+    void duplicateKeyRejected(@TempDir Path d) {
+        assertThatThrownBy(() -> load(d,
+                "mydestination = kkachi.test\ninet_interfaces = 127.0.0.1\ninet_interfaces=0.0.0.0\n"))
+                .isInstanceOf(ConfigException.class)
+                .hasMessageContaining(":3:")
+                .hasMessageContaining("inet_interfaces")
+                .hasMessageContaining("duplicate");
+    }
+
+    @Test
+    void invalidPathRejectedNamesKey(@TempDir Path d) {
+        assertThatThrownBy(() -> load(d, "mydestination = kkachi.test\nmail_root = a\u0000b\n"))
+                .isInstanceOf(ConfigException.class)
+                .hasMessageContaining("mail_root");
+    }
+
+    @Test
     void exampleConfigLoads() throws IOException {
         Path root = Path.of(System.getProperty("kkachi.rootDir"));
         KkachiConfig c = KkachiConfig.load(root.resolve("config/kkachi.conf"));
