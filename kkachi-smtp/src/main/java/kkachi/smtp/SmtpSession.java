@@ -9,6 +9,8 @@ import java.net.SocketTimeoutException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -27,8 +29,8 @@ final class SmtpSession implements Runnable {
     private final MailStore store;
     private final Consumer<SmtpSession> onFinished;
     private final String peer;
-    private final Object writeLock = new Object();
-    private boolean closed;
+    private final ReentrantLock writeLock = new ReentrantLock();
+    private volatile boolean closed;
     private int commandCount;
 
     /** The accepted EHLO / HELO argument; later written into the Received header. */
@@ -167,46 +169,59 @@ final class SmtpSession implements Runnable {
 
     /** Sends a reply; after {@link #shutdown()} nothing more is written. */
     private void send(Reply reply) throws IOException {
-        synchronized (writeLock) {
+        writeLock.lock();
+        try {
             if (closed) {
                 return;
             }
             OutputStream out = socket.getOutputStream();
             out.write(reply.bytes());
             out.flush();
+        } finally {
+            writeLock.unlock();
         }
         String first = reply.lines().getFirst();
         String enhanced = reply.enhanced() == null ? "" : reply.enhanced() + " ";
         LOG.info(() -> "[" + id + "] > " + reply.code() + " " + enhanced + first);
     }
 
-    /** Server shutdown: 421 to the client, then close. Safe to call from another thread. */
+    /**
+     * Server shutdown: 421 to the client, then close. Safe to call from another thread.
+     * A writer stuck on a client that never reads holds the lock, so wait only briefly and
+     * then just close the socket; that unblocks the writer with an IOException.
+     */
     void shutdown() {
-        synchronized (writeLock) {
-            if (closed) {
-                return;
+        boolean locked = false;
+        try {
+            locked = writeLock.tryLock(1, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        try {
+            if (locked && !closed) {
+                try {
+                    // RFC 5321 §3.8, §4.2.2: 421 service not available, closing channel
+                    socket.getOutputStream()
+                            .write(Reply.of(421, "4.3.2", "Service shutting down").bytes());
+                    socket.getOutputStream().flush();
+                } catch (IOException e) {
+                    LOG.log(Level.FINE, "[{0}] shutdown reply failed: {1}", new Object[] {id, e});
+                }
             }
-            try {
-                // RFC 5321 §3.8, §4.2.2: 421 service not available, closing channel
-                socket.getOutputStream()
-                        .write(Reply.of(421, "4.3.2", "Service shutting down").bytes());
-                socket.getOutputStream().flush();
-            } catch (IOException e) {
-                LOG.log(Level.FINE, "[{0}] shutdown reply failed: {1}", new Object[] {id, e});
-            }
-            closed = true;
+        } finally {
             closeSocket();
+            if (locked) {
+                writeLock.unlock();
+            }
         }
     }
 
     private void closeSocket() {
-        synchronized (writeLock) {
-            closed = true;
-            try {
-                socket.close();
-            } catch (IOException e) {
-                LOG.log(Level.FINE, "[{0}] close failed: {1}", new Object[] {id, e});
-            }
+        closed = true;
+        try {
+            socket.close();
+        } catch (IOException e) {
+            LOG.log(Level.FINE, "[{0}] close failed: {1}", new Object[] {id, e});
         }
     }
 

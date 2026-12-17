@@ -1,5 +1,6 @@
 package kkachi.smtp;
 
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.file.Path;
@@ -219,6 +220,25 @@ class SmtpSessionBasicsTest {
             try (SmtpTestClient b = fixture.connect()) {
                 assertThat(b.replyCode()).isEqualTo(220);
             }
+        }
+    }
+
+    @Test
+    void closeDoesNotHangOnClientThatNeverReads() throws InterruptedException {
+        try (SmtpTestClient c = fixture.connect()) {
+            Thread sender = Thread.ofVirtual().start(() -> {
+                try {
+                    // about 1.5 million replies (18 MB) outgrow any loopback socket buffers
+                    c.send("NOOP\r\n".repeat(10_000));
+                    for (int i = 0; i < 150; i++) {
+                        c.send("NOOP\r\n".repeat(10_000));
+                    }
+                } catch (RuntimeException e) {
+                    // connection closed by the server shutdown: fine
+                }
+            });
+            Thread.sleep(3000); // let the server's send buffer fill up
+            assertTimeoutPreemptively(Duration.ofSeconds(5), () -> fixture.server().close());
         }
     }
 }
