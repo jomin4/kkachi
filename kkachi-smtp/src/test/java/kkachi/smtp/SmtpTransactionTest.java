@@ -270,6 +270,19 @@ class SmtpTransactionTest {
     }
 
     @Test
+    void duplicateRecipientStoredOnce() throws IOException {
+        try (SmtpTestClient c = greeted()) {
+            assertThat(cmd(c, "MAIL FROM:<s@other.test>")).startsWith("250");
+            assertThat(cmd(c, "RCPT TO:<alice@kkachi.test>")).startsWith("250 2.1.5");
+            assertThat(cmd(c, "RCPT TO:<ALICE@kkachi.test>")).startsWith("250 2.1.5");
+            assertThat(cmd(c, "DATA")).startsWith("354");
+            c.send(MSG);
+            assertThat(c.readReply()).startsWith("250");
+        }
+        assertThat(files(newDir("alice"))).hasSize(1);
+    }
+
+    @Test
     void storeFailureGives451() {
         MailStore failing = new MailStore() {
             @Override

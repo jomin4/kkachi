@@ -24,8 +24,12 @@ final class Transaction {
         recipients.clear();
     }
 
+    /** Adds an accepted recipient; a repeat of the same address (by key) is ignored, so it gets one copy. */
     void addRecipient(MailAddress recipient) {
-        recipients.add(recipient);
+        String key = recipient.key();
+        if (recipients.stream().noneMatch(r -> r.key().equals(key))) {
+            recipients.add(recipient);
+        }
     }
 
     String reversePath() {
