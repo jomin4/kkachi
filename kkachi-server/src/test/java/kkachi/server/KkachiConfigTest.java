@@ -91,6 +91,28 @@ class KkachiConfigTest {
     }
 
     @Test
+    void messageSizeLimitIsCappedAtOneGibibyte(@TempDir Path d) throws IOException {
+        String base = "mydestination = kkachi.test\n";
+        assertThat(load(d, base + "message_size_limit = 1073741824\n").messageSizeLimit())
+                .isEqualTo(1073741824L);
+        assertThatThrownBy(() -> load(d, base + "message_size_limit = 1073741825\n"))
+                .isInstanceOf(ConfigException.class).hasMessageContaining("message_size_limit");
+    }
+
+    @Test
+    void myhostnameMustBeAValidDomain(@TempDir Path d) throws IOException {
+        String base = "mydestination = kkachi.test\n";
+        assertThat(load(d, base + "myhostname = localhost\n").myhostname()).isEqualTo("localhost");
+        assertThat(load(d, base + "myhostname = mail-1.kkachi.test\n").myhostname())
+                .isEqualTo("mail-1.kkachi.test");
+        for (String bad : new String[] {"mail*host", "mail host", "-mail.test", "mail..test", "메일.test"}) {
+            assertThatThrownBy(() -> load(d, base + "myhostname = " + bad + "\n"))
+                    .as(bad)
+                    .isInstanceOf(ConfigException.class).hasMessageContaining("myhostname");
+        }
+    }
+
+    @Test
     void parsesTimeoutSuffixes(@TempDir Path d) throws IOException {
         String base = "mydestination = kkachi.test\n";
         assertThat(load(d, base + "smtpd_timeout = 90s\n").smtpdTimeout())

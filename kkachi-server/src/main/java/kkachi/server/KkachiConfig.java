@@ -18,6 +18,7 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import kkachi.common.AddressSyntaxException;
 import kkachi.common.ConfigException;
 import kkachi.common.MailAddress;
 import kkachi.common.PasswdFileUserDirectory;
@@ -48,6 +49,8 @@ public record KkachiConfig(
     private static final Pattern IPV6 = Pattern.compile("[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*");
     private static final Pattern TIMEOUT = Pattern.compile("(\\d+)([smh]?)");
     private static final Duration MAX_TIMEOUT = Duration.ofHours(24);
+    /** The whole message is held in memory (a byte array), so stay far below 2 GiB. */
+    private static final long MAX_MESSAGE_SIZE = 1L << 30;
 
     /** Reads kkachi.conf as UTF-8 (BOM and CRLF tolerated) and validates every value. */
     public static KkachiConfig load(Path confFile) throws IOException {
@@ -89,11 +92,11 @@ public record KkachiConfig(
 
         String logFile = p.getProperty("log_file", "");
         return new KkachiConfig(
-                p.getProperty("myhostname", "localhost"),
+                hostname(name, p.getProperty("myhostname", "localhost")),
                 mydestination,
                 parseInterface(name, p.getProperty("inet_interfaces", "127.0.0.1")),
                 (int) number(name, p, "smtpd_port", 2525, 0, 65535),
-                number(name, p, "message_size_limit", 10240000L, 1, Long.MAX_VALUE),
+                number(name, p, "message_size_limit", 10240000L, 1, MAX_MESSAGE_SIZE),
                 (int) number(name, p, "smtpd_recipient_limit", 100, 1, Integer.MAX_VALUE),
                 timeout(name, p.getProperty("smtpd_timeout", "300")),
                 path(name, "mail_root", p.getProperty("mail_root", "./data/maildir")),
@@ -179,6 +182,17 @@ public record KkachiConfig(
             throw error(file, key, "must be between " + min + " and " + max);
         }
         return value;
+    }
+
+    /** myhostname goes into replies, headers and file names: same rules as an address domain. */
+    private static String hostname(String file, String text) {
+        try {
+            MailAddress.parse("x@" + text);
+        } catch (AddressSyntaxException e) {
+            throw new ConfigException(file + ": myhostname: not a valid host name \"" + text + "\" ("
+                    + e.getMessage() + ")", e);
+        }
+        return text;
     }
 
     /** Postfix style: plain seconds, or a number with s, m or h suffix. */
