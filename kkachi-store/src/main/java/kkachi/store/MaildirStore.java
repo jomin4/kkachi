@@ -123,19 +123,20 @@ public final class MaildirStore implements MailStore {
     }
 
     private void commit(Prepared p) throws IOException {
+        String name = p.tmpFile.getFileName().toString();
         for (int attempt = 1; ; attempt++) {
-            String name = attempt == 1 ? p.tmpFile.getFileName().toString() : names.next(p.size);
             Path target = p.newDir.resolve(name);
-            try {
+            // ATOMIC_MOVE silently replaces an existing target, so check first to never overwrite a message.
+            if (!Files.exists(target)) {
                 Files.move(p.tmpFile, target, StandardCopyOption.ATOMIC_MOVE);
                 p.tmpFile = null;
                 p.finalFile = target;
                 return;
-            } catch (FileAlreadyExistsException e) {
-                if (attempt >= MAX_NAME_ATTEMPTS) {
-                    throw e;
-                }
             }
+            if (attempt >= MAX_NAME_ATTEMPTS) {
+                throw new FileAlreadyExistsException(target.toString());
+            }
+            name = names.next(p.size);
         }
     }
 

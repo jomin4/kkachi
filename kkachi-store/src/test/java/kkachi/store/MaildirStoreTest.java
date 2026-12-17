@@ -105,4 +105,24 @@ class MaildirStoreTest {
         assertThat(list(alice.resolve("new"))).isEmpty();
         assertThat(list(alice.resolve("tmp"))).isEmpty();
     }
+
+    @Test
+    void existingFileInNewIsNeverOverwritten(@TempDir Path root) throws Exception {
+        Clock clock = Clock.fixed(Instant.ofEpochSecond(1734420000, 482_913_000), ZoneOffset.UTC);
+        RecipientCopy alice = copy("alice", "kkachi.test", "Received: x\r\n");
+        long size = ascii("Return-Path: <s@other.test>\r\n").length
+                + alice.traceHeaders().length + MESSAGE.length;
+        String taken = new MaildirNames(clock, 5124, "mail.kkachi.test").next(size);
+        Path newDir = root.resolve("kkachi.test/alice/new");
+        Files.createDirectories(newDir);
+        Files.writeString(newDir.resolve(taken), "old message");
+
+        List<Path> paths = new MaildirStore(root, new MaildirNames(clock, 5124, "mail.kkachi.test"))
+                .deliver(delivery("s@other.test", alice));
+
+        assertThat(Files.readString(newDir.resolve(taken))).isEqualTo("old message");
+        assertThat(paths.get(0).getFileName().toString()).isNotEqualTo(taken);
+        assertThat(Files.readAllBytes(paths.get(0))).startsWith(ascii("Return-Path: <s@other.test>"));
+        assertThat(list(root.resolve("kkachi.test/alice/tmp"))).isEmpty();
+    }
 }
