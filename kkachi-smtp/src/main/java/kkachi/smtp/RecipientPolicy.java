@@ -33,7 +33,7 @@ public final class RecipientPolicy {
     public Reply check(MailAddress rcpt, int acceptedSoFar) {
         String shown = "<" + rcpt + ">";
         if (acceptedSoFar >= recipientLimit) {
-            // RFC 5321 §4.5.3.1.10 (too many recipients), RFC 3463 §3.5 (4.5.3)
+            // RFC 5321 §4.5.3.1.10 (too many recipients), RFC 3463 §3.6 (4.5.3)
             return Reply.of(452, "4.5.3", "Too many recipients");
         }
         if (!mydestination.contains(rcpt.domain().toLowerCase(Locale.ROOT))) {
