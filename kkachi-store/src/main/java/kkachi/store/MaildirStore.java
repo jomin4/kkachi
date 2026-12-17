@@ -1,0 +1,176 @@
+package kkachi.store;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.time.Clock;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.logging.Logger;
+import kkachi.common.MailAddress;
+
+/**
+ * Maildir storage with two-phase delivery (spec section 7.2): every copy is first written and
+ * fsynced in {@code tmp/}; only when all succeeded are they moved into {@code new/}.
+ */
+public final class MaildirStore implements MailStore {
+
+    private static final Logger LOG = Logger.getLogger("local");
+    private static final int MAX_NAME_ATTEMPTS = 5;
+
+    private final Path mailRoot;
+    private final MaildirNames names;
+
+    public MaildirStore(Path mailRoot, String hostname) {
+        this(mailRoot, new MaildirNames(Clock.systemUTC(), ProcessHandle.current().pid(), hostname));
+    }
+
+    MaildirStore(Path mailRoot, MaildirNames names) {
+        this.mailRoot = mailRoot;
+        this.names = names;
+    }
+
+    /** A copy that is written in tmp/ and may later be moved to new/. */
+    private static final class Prepared {
+        final MailAddress recipient;
+        final Path newDir;
+        final long size;
+        Path tmpFile;
+        Path finalFile;
+
+        Prepared(MailAddress recipient, Path newDir, long size) {
+            this.recipient = recipient;
+            this.newDir = newDir;
+            this.size = size;
+        }
+    }
+
+    @Override
+    public List<Path> deliver(Delivery delivery) throws MailStoreException {
+        List<Prepared> prepared = new ArrayList<>();
+        try {
+            // Phase 1 (spec 7.2.1): write and fsync every copy in tmp/.
+            for (RecipientCopy copy : delivery.copies()) {
+                prepare(delivery, copy, prepared);
+            }
+            // Phase 2 (spec 7.2.2): only now make the copies visible in new/.
+            Set<Path> newDirs = new LinkedHashSet<>();
+            for (Prepared p : prepared) {
+                commit(p);
+                newDirs.add(p.newDir);
+            }
+            for (Path dir : newDirs) {
+                syncDirectory(dir);
+            }
+        } catch (IOException | RuntimeException e) {
+            MailStoreException failure = new MailStoreException("could not store message: " + e.getMessage(), e);
+            cleanup(prepared, failure);
+            throw failure;
+        }
+
+        List<Path> result = new ArrayList<>();
+        for (Prepared p : prepared) {
+            result.add(p.finalFile);
+            LOG.info("[" + delivery.sessionTag() + "] delivered <" + p.recipient.key() + "> to "
+                    + mailRoot.relativize(p.finalFile).toString().replace('\\', '/'));
+        }
+        return result;
+    }
+
+    private void prepare(Delivery delivery, RecipientCopy copy, List<Prepared> prepared) throws IOException {
+        MailAddress rcpt = copy.recipient();
+        Path userDir = mailRoot
+                .resolve(rcpt.domain().toLowerCase(Locale.ROOT))
+                .resolve(rcpt.localPart().toLowerCase(Locale.ROOT));
+        Path tmpDir = userDir.resolve("tmp");
+        Path newDir = userDir.resolve("new");
+        Files.createDirectories(tmpDir);
+        Files.createDirectories(newDir);
+        Files.createDirectories(userDir.resolve("cur"));
+
+        // spec 7.4: Return-Path line + trace headers + message, nothing else touched.
+        byte[] returnPath = ("Return-Path: <" + delivery.reversePath() + ">\r\n")
+                .getBytes(StandardCharsets.UTF_8);
+        long size = (long) returnPath.length + copy.traceHeaders().length + delivery.message().length;
+        Prepared p = new Prepared(rcpt, newDir, size);
+        prepared.add(p); // registered first so a failed write is still cleaned up
+
+        for (int attempt = 1; ; attempt++) {
+            Path tmpFile = tmpDir.resolve(names.next(size));
+            try (FileChannel ch = FileChannel.open(tmpFile, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+                p.tmpFile = tmpFile;
+                writeFully(ch, returnPath);
+                writeFully(ch, copy.traceHeaders());
+                writeFully(ch, delivery.message());
+                ch.force(true);
+                return;
+            } catch (FileAlreadyExistsException e) {
+                p.tmpFile = null; // not ours, must not be deleted
+                if (attempt >= MAX_NAME_ATTEMPTS) {
+                    throw e;
+                }
+            }
+        }
+    }
+
+    private void commit(Prepared p) throws IOException {
+        for (int attempt = 1; ; attempt++) {
+            String name = attempt == 1 ? p.tmpFile.getFileName().toString() : names.next(p.size);
+            Path target = p.newDir.resolve(name);
+            try {
+                Files.move(p.tmpFile, target, StandardCopyOption.ATOMIC_MOVE);
+                p.tmpFile = null;
+                p.finalFile = target;
+                return;
+            } catch (FileAlreadyExistsException e) {
+                if (attempt >= MAX_NAME_ATTEMPTS) {
+                    throw e;
+                }
+            }
+        }
+    }
+
+    private static void writeFully(FileChannel ch, byte[] bytes) throws IOException {
+        ByteBuffer buf = ByteBuffer.wrap(bytes);
+        while (buf.hasRemaining()) {
+            ch.write(buf);
+        }
+    }
+
+    /** Persists the directory entry of the rename. Not supported on Windows, so failures are ignored. */
+    private static void syncDirectory(Path dir) {
+        try (FileChannel ch = FileChannel.open(dir, StandardOpenOption.READ)) {
+            ch.force(true);
+        } catch (IOException ignored) {
+            // Windows refuses to open directories; nothing more can be done there.
+        }
+    }
+
+    /** Removes every copy made so far; cleanup problems are attached to {@code failure}, never thrown. */
+    private static void cleanup(List<Prepared> prepared, MailStoreException failure) {
+        for (Prepared p : prepared) {
+            deleteQuietly(p.finalFile, failure);
+            deleteQuietly(p.tmpFile, failure);
+        }
+    }
+
+    private static void deleteQuietly(Path file, MailStoreException failure) {
+        if (file == null) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(file);
+        } catch (IOException | RuntimeException e) {
+            failure.addSuppressed(e);
+        }
+    }
+}

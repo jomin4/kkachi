@@ -1,0 +1,108 @@
+package kkachi.store;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.stream.Stream;
+import kkachi.common.MailAddress;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class MaildirStoreTest {
+
+    private static final byte[] MESSAGE = ascii("Subject: hi\r\n\r\nbody\r\n");
+
+    private static byte[] ascii(String s) {
+        return s.getBytes(StandardCharsets.US_ASCII);
+    }
+
+    private static MaildirStore store(Path root) {
+        Clock clock = Clock.fixed(Instant.ofEpochSecond(1734420000, 482_913_000), ZoneOffset.UTC);
+        return new MaildirStore(root, new MaildirNames(clock, 5124, "mail.kkachi.test"));
+    }
+
+    private static RecipientCopy copy(String local, String domain, String trace) {
+        return new RecipientCopy(new MailAddress(local, domain), ascii(trace));
+    }
+
+    private static Delivery delivery(String reversePath, RecipientCopy... copies) {
+        return new Delivery(reversePath, List.of(copies), MESSAGE, "c1");
+    }
+
+    private static List<Path> list(Path dir) throws IOException {
+        try (Stream<Path> s = Files.list(dir)) {
+            return s.toList();
+        }
+    }
+
+    @Test
+    void deliversWithReturnPathAndTraceHeaders(@TempDir Path root) throws Exception {
+        List<Path> paths = store(root).deliver(
+                delivery("s@other.test", copy("alice", "kkachi.test", "Received: x\r\n")));
+
+        assertThat(paths).hasSize(1);
+        Path file = paths.get(0);
+        Path userDir = root.resolve("kkachi.test").resolve("alice");
+        assertThat(file.getParent()).isEqualTo(userDir.resolve("new"));
+        byte[] expected = ascii("Return-Path: <s@other.test>\r\nReceived: x\r\nSubject: hi\r\n\r\nbody\r\n");
+        assertThat(Files.readAllBytes(file)).isEqualTo(expected);
+        assertThat(file.getFileName().toString()).endsWith(",S=" + expected.length);
+        assertThat(list(userDir.resolve("tmp"))).isEmpty();
+        assertThat(userDir.resolve("cur")).isDirectory();
+    }
+
+    @Test
+    void nullSenderWritesEmptyReturnPath(@TempDir Path root) throws Exception {
+        List<Path> paths = store(root).deliver(
+                delivery("", copy("alice", "kkachi.test", "Received: x\r\n")));
+
+        byte[] content = Files.readAllBytes(paths.get(0));
+        assertThat(content).isEqualTo(ascii("Return-Path: <>\r\nReceived: x\r\nSubject: hi\r\n\r\nbody\r\n"));
+    }
+
+    @Test
+    void lowercasesFolderNames(@TempDir Path root) throws Exception {
+        List<Path> paths = store(root).deliver(
+                delivery("s@other.test", copy("Alice", "Kkachi.TEST", "Received: x\r\n")));
+
+        assertThat(paths.get(0).getParent()).isEqualTo(root.resolve("kkachi.test").resolve("alice").resolve("new"));
+    }
+
+    @Test
+    void deliversOneCopyPerRecipient(@TempDir Path root) throws Exception {
+        List<Path> paths = store(root).deliver(delivery("s@other.test",
+                copy("alice", "kkachi.test", "Received: for alice\r\n"),
+                copy("bob", "kkachi.test", "Received: for bob\r\n")));
+
+        assertThat(paths).hasSize(2);
+        assertThat(paths.get(0).getParent()).isEqualTo(root.resolve("kkachi.test/alice/new"));
+        assertThat(paths.get(1).getParent()).isEqualTo(root.resolve("kkachi.test/bob/new"));
+        assertThat(Files.readAllBytes(paths.get(0))).isEqualTo(
+                ascii("Return-Path: <s@other.test>\r\nReceived: for alice\r\nSubject: hi\r\n\r\nbody\r\n"));
+        assertThat(Files.readAllBytes(paths.get(1))).isEqualTo(
+                ascii("Return-Path: <s@other.test>\r\nReceived: for bob\r\nSubject: hi\r\n\r\nbody\r\n"));
+    }
+
+    @Test
+    void failureForOneRecipientLeavesNoCopies(@TempDir Path root) throws Exception {
+        Files.createDirectories(root.resolve("kkachi.test"));
+        Files.writeString(root.resolve("kkachi.test").resolve("bob"), "not a directory");
+
+        assertThatThrownBy(() -> store(root).deliver(delivery("s@other.test",
+                copy("alice", "kkachi.test", "Received: a\r\n"),
+                copy("bob", "kkachi.test", "Received: b\r\n"))))
+                .isInstanceOf(MailStoreException.class);
+
+        Path alice = root.resolve("kkachi.test").resolve("alice");
+        assertThat(list(alice.resolve("new"))).isEmpty();
+        assertThat(list(alice.resolve("tmp"))).isEmpty();
+    }
+}
