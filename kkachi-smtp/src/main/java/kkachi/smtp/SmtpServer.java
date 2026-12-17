@@ -63,7 +63,7 @@ public final class SmtpServer implements AutoCloseable {
                     return; // close() was called
                 }
                 // e.g. too many open files: the listener is still fine, so pause and keep going
-                LOG.log(Level.WARNING, "accept failed: {0}", e.toString());
+                LOG.log(Level.WARNING, ": accept failed: {0}", e.toString());
                 try {
                     Thread.sleep(ACCEPT_RETRY_MILLIS);
                 } catch (InterruptedException interrupted) {
@@ -99,7 +99,7 @@ public final class SmtpServer implements AutoCloseable {
         try {
             listener.close();
         } catch (IOException e) {
-            LOG.log(Level.WARNING, "closing listener failed: {0}", e.toString());
+            LOG.log(Level.WARNING, ": closing listener failed: {0}", e.toString());
         }
         try {
             // Once the accept loop has ended, no session can be added any more.

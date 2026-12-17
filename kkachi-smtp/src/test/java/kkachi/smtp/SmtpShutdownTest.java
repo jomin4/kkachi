@@ -14,8 +14,12 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import java.util.stream.Stream;
 import kkachi.store.Delivery;
 import kkachi.store.MailStore;
@@ -213,12 +217,31 @@ class SmtpShutdownTest {
         assertTimeoutPreemptively(LIMIT, () -> {
             SmtpConfig config = SmtpServerFixture.defaultConfig();
             RecipientPolicy policy = new RecipientPolicy(Set.of("kkachi.test"), a -> true, 100);
+            List<String> warnings = new CopyOnWriteArrayList<>();
+            Handler capture = new Handler() {
+                @Override
+                public void publish(LogRecord r) {
+                    warnings.add(r.getMessage());
+                }
+
+                @Override
+                public void flush() {}
+
+                @Override
+                public void close() {}
+            };
+            Logger smtpd = Logger.getLogger("smtpd");
+            smtpd.addHandler(capture);
             try (SmtpServer server = new SmtpServer(config, policy, d -> List.of())) {
                 server.start(new FlakyServerSocket());
                 try (SmtpTestClient c = SmtpTestClient.connect(server.port())) {
                     assertThat(c.readReply()).startsWith("220 ");
                 }
+            } finally {
+                smtpd.removeHandler(capture);
             }
+            // maillog prints the logger name glued to the message: "smtpd: accept failed ..."
+            assertThat(warnings).anySatisfy(m -> assertThat(m).startsWith(": accept failed"));
         });
     }
 }
