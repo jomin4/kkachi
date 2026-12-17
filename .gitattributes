@@ -1,0 +1,20 @@
+# Normalize text files to LF in the repository (matches .editorconfig).
+* text=auto eol=lf
+
+# Windows scripts need CRLF to run correctly.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Raw protocol transcripts and stored messages must keep their exact bytes.
+# SMTP and POP3 require CRLF line endings (RFC 5321 §2.3.8, RFC 1939 §3),
+# so never let git convert them.
+*.eml -text
+*.mbox -text
+**/fixtures/** -text
+**/testdata/** -text
+
+# Binary assets.
+*.png binary
+*.jpg binary
+*.ico binary
+*.jar binary

@@ -1,0 +1,25 @@
+name: 기능 제안
+description: Kkachi 에 필요한 기능을 제안해 주세요.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Kkachi 는 메일서버의 핵심 구조만 구현하는 학습용 프로젝트입니다.
+        제안 전에 docs/PROJECT_BRIEF.md 의 "하지 않을 것" 을 확인해 주세요.
+  - type: textarea
+    id: problem
+    attributes:
+      label: 어떤 점이 필요하나요?
+    validations:
+      required: true
+  - type: textarea
+    id: mapping
+    attributes:
+      label: 실제 메일서버의 어떤 부분에 해당하나요?
+      description: 예) Postfix 의 cleanup, Dovecot 의 LMTP 등
+  - type: textarea
+    id: reference
+    attributes:
+      label: 근거 문서
+      description: 관련 RFC 나 문서가 있다면 적어 주세요.

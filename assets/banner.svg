@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640">
+<rect width="1280" height="640" fill="#ffffff"/>
+<rect x="0" y="600" width="1280" height="40" fill="#151515"/>
+<g transform="translate(90,150) scale(1.9)"><polygon points="14,132 74,96 82,110" fill="#151515"/><path d="M78 92 Q96 38 132 54 Q110 66 100 94 Z" fill="#151515"/><path d="M98 60 Q113 45 132 54 Q119 60 109 68 Z" fill="#2f6db5"/><ellipse cx="98" cy="96" rx="38" ry="23" transform="rotate(-18 98 96)" fill="#151515"/><ellipse cx="104" cy="106" rx="22" ry="10" transform="rotate(-18 104 106)" fill="#ffffff"/><path d="M86 88 Q92 72 104 72 Q98 82 96 92 Z" fill="#ffffff"/><circle cx="134" cy="74" r="15" fill="#151515"/><circle cx="139" cy="71" r="2.6" fill="#ffffff"/><polygon points="147,70 162,75 147,79" fill="#151515"/><rect x="156" y="70" width="22" height="15" rx="1.5" fill="#ffffff" stroke="#151515" stroke-width="2"/><path d="M156 70 L167 78 L178 70" fill="none" stroke="#151515" stroke-width="2"/></g>
+<text x="500" y="285" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="120" font-weight="700" fill="#151515">kkachi</text>
+<text x="506" y="350" font-family="'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" font-size="34" fill="#333333">Postfix + Dovecot 의 핵심 구조를</text>
+<text x="506" y="398" font-family="'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" font-size="34" fill="#333333">Java 로 다시 만든 미니 메일서버</text>
+<text x="506" y="470" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="24" fill="#767676">SMTP  ·  Maildir  ·  POP3  ·  Queue  ·  Submission</text>
+<text x="640" y="627" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" fill="#ffffff" text-anchor="middle">MIT License · learning project</text>
+</svg>

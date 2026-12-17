@@ -1,0 +1,49 @@
+# CLAUDE.md
+
+Kkachi 레포에서 작업하는 Claude Code 를 위한 안내입니다.
+
+## 프로젝트
+
+Kkachi 는 Postfix + Dovecot 의 핵심 구조(SMTP 수신, Maildir 저장, POP3, 큐 · 외부 전달, 제출 · 인증)를
+Java 로 다시 만드는 **학습용 미니 메일서버**입니다. 운영용이 아닙니다.
+
+## 먼저 읽을 문서
+
+1. `docs/PROJECT_BRIEF.md` — 목표, 버전별 완료 기준, 하지 않을 것, 원칙, 열린 질문
+2. `docs/references.md` — 구현 근거가 되는 RFC
+3. `docs/notes/` — 사용자가 공부한 메일서버 · systemctl 정리 노트 (배경 지식)
+
+## 작업 방식
+
+- superpowers 워크플로를 따릅니다: brainstorming → 설계 문서 승인 → writing-plans → TDD 로 구현 → 리뷰.
+- **한 번에 한 버전만** 설계합니다. 지금 시작할 버전은 **v0.1** 입니다.
+- 브리프의 "결정됨" 항목은 바꾸지 말고, "열린 질문" 은 brainstorming 에서 사용자와 함께 정합니다.
+- 브리프와 다르게 가야 할 이유가 생기면 구현 전에 사용자에게 먼저 묻습니다.
+
+## 반드시 지킬 규칙
+
+- SMTP · POP3 프로토콜을 대신 구현해 주는 라이브러리를 쓰지 않습니다. (직접 구현이 프로젝트의 목적)
+- 기본 바인드 주소는 `127.0.0.1` 입니다. `0.0.0.0` 은 사용자가 명시적으로 설정할 때만 씁니다.
+- 기본 포트는 관리자 권한이 필요 없는 번호를 씁니다. (SMTP 2525, POP3 1110, 제출 2587)
+- 내 도메인이 아닌 수신자를 인증 없이 받으면 안 됩니다. 오픈 릴레이 방지가 모든 기능보다 우선입니다.
+- 실제 외부 메일 주소로 메일을 보내는 코드나 테스트를 만들지 않습니다.
+  외부 전달 테스트는 로컬 DNS 를 쓰는 Docker 네트워크나 가짜 DNS 로 합니다.
+- 기능마다 실패하는 테스트를 먼저 씁니다. 프로토콜 동작은 실제 소켓을 여는 통합 테스트로 확인합니다.
+- 응답 코드와 동작에는 근거가 되는 RFC 절을 주석으로 남깁니다.
+
+## 표기 규칙
+
+- 문서와 커밋 본문은 한국어, 코드 식별자와 코드 주석은 영어.
+- 커밋 메시지는 Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`).
+- 버전을 마칠 때 `CHANGELOG.md`, README 로드맵 체크박스, README "빠른 시작" 을 갱신합니다.
+
+## 아직 정하지 않은 것
+
+빌드 도구, Java 버전, 모듈 구조, CI 는 v0.1 brainstorming 에서 정합니다.
+CI(GitHub Actions)는 빌드 도구가 정해진 뒤 `.github/workflows/` 에 추가합니다.
+
+## 레포 주인이 직접 바꿀 곳
+
+- `LICENSE` 의 저작권자 이름 (현재 `Kkachi contributors`)
+- GitHub 레포를 만든 뒤 README 배지를 레포 주소 기반 배지(빌드, 릴리스)로 교체
+- GitHub 레포 Settings → Social preview 에 `assets/banner.png` 업로드

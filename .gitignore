@@ -1,0 +1,39 @@
+# Build output
+build/
+target/
+out/
+*.class
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+
+# Gradle / Maven
+.gradle/
+.mvn/wrapper/maven-wrapper.jar
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.settings/
+.project
+.classpath
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Local runtime data at the repo root (mailboxes, queue, logs, test certificates).
+# Anchored with "/" so Java packages named queue/ or maildir/ are not ignored.
+/data/
+/maildir/
+/queue/
+/logs/
+*.log
+*.pem
+*.key
+*.p12
+*.jks
+
+# Local config overrides
+*.local.*
+.env
