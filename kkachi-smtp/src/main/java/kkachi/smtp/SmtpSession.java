@@ -2,10 +2,13 @@ package kkachi.smtp;
 
 import java.io.BufferedInputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.time.ZonedDateTime;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -14,7 +17,11 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import kkachi.common.MailAddress;
+import kkachi.store.Delivery;
 import kkachi.store.MailStore;
+import kkachi.store.MailStoreException;
+import kkachi.store.RecipientCopy;
 
 /** One SMTP conversation over one socket (spec sections 8.1 to 8.3). */
 final class SmtpSession implements Runnable {
@@ -24,7 +31,6 @@ final class SmtpSession implements Runnable {
     private final Socket socket;
     private final String id;
     private final SmtpConfig config;
-    // not used until MAIL / RCPT / DATA arrive in the next task
     private final RecipientPolicy policy;
     private final MailStore store;
     private final Consumer<SmtpSession> onFinished;
@@ -37,6 +43,8 @@ final class SmtpSession implements Runnable {
     private String clientName;
     /** True when the greeting command was EHLO (ESMTP), false for HELO (SMTP). */
     private boolean extended;
+    private final Transaction tx = new Transaction();
+    private CommandLineReader reader;
 
     SmtpSession(Socket socket, String id, SmtpConfig config, RecipientPolicy policy,
             MailStore store, Consumer<SmtpSession> onFinished) {
@@ -58,8 +66,7 @@ final class SmtpSession implements Runnable {
         LOG.info(() -> "[" + id + "] connect from " + peer);
         try {
             socket.setSoTimeout((int) config.timeout().toMillis());
-            CommandLineReader reader =
-                    new CommandLineReader(new BufferedInputStream(socket.getInputStream()));
+            reader = new CommandLineReader(new BufferedInputStream(socket.getInputStream()));
             // RFC 5321 §4.2, §3.1: 220 greeting on connect
             send(Reply.of(220, null, config.hostname() + " ESMTP Kkachi"));
             converse(reader);
@@ -106,7 +113,10 @@ final class SmtpSession implements Runnable {
         switch (verb) {
             case "EHLO", "HELO" -> send(greet(verb.equals("EHLO"), arg));
             // RFC 5321 §4.1.1.5: RSET aborts the transaction; 250
-            case "RSET" -> send(Reply.of(250, "2.0.0", "Ok"));
+            case "RSET" -> {
+                tx.reset();
+                send(Reply.of(250, "2.0.0", "Ok"));
+            }
             // RFC 5321 §4.1.1.9: NOOP does nothing; 250
             case "NOOP" -> send(Reply.of(250, "2.0.0", "Ok"));
             case "QUIT" -> {
@@ -120,8 +130,11 @@ final class SmtpSession implements Runnable {
             case "HELP" -> send(Reply.of(214, "2.0.0", "https://www.rfc-editor.org/rfc/rfc5321"));
             // RFC 5321 §4.2.4: 502 for recognized but unimplemented commands
             case "EXPN", "STARTTLS", "AUTH", "BDAT", "ETRN" -> send(notImplemented());
-            // placeholder until MAIL / RCPT / DATA are implemented
-            case "MAIL", "RCPT", "DATA" -> send(notImplemented());
+            case "MAIL" -> send(mail(arg));
+            case "RCPT" -> send(rcpt(arg));
+            case "DATA" -> {
+                return data();
+            }
             // RFC 5321 §4.2.4: 500 for unrecognized commands
             default -> send(Reply.of(500, "5.5.2", "Command unrecognized"));
         }
@@ -133,6 +146,130 @@ final class SmtpSession implements Runnable {
         return Reply.of(502, "5.5.1", "Command not implemented");
     }
 
+    private static Reply outOfSequence(String what) {
+        // RFC 5321 §4.2.4, §4.1.4: 503 bad sequence of commands
+        return Reply.of(503, "5.5.1", "Error: " + what);
+    }
+
+    /** MAIL FROM (RFC 5321 §4.1.1.2, RFC 1870). */
+    private Reply mail(String arg) {
+        if (clientName == null) {
+            return outOfSequence("need EHLO/HELO first");
+        }
+        if (tx.isOpen()) {
+            return outOfSequence("nested MAIL command");
+        }
+        MailFromArgs args;
+        try {
+            args = PathParser.parseMailFrom(arg);
+        } catch (PathSyntaxException e) {
+            if (e.kind() == PathSyntaxException.Kind.UNKNOWN_PARAMETER) {
+                // RFC 5321 §4.2.2: 555 parameter not recognized
+                return Reply.of(555, "5.5.4", "Unsupported option");
+            }
+            // RFC 5321 §4.2.3: 501 syntax error in parameters
+            return Reply.of(501, "5.1.7", "Bad sender address syntax");
+        }
+        if (args.size().isPresent() && args.size().getAsLong() > config.messageSizeLimit()) {
+            // RFC 1870 §6: 552 declared size exceeds the fixed maximum
+            return Reply.of(552, "5.3.4", "Message size exceeds fixed limit");
+        }
+        tx.begin(args.reversePath());
+        // RFC 5321 §4.1.1.2: 250 OK
+        return Reply.of(250, "2.1.0", "Ok");
+    }
+
+    /** RCPT TO (RFC 5321 §4.1.1.3); the policy decides acceptance (spec section 8.4). */
+    private Reply rcpt(String arg) {
+        if (clientName == null) {
+            return outOfSequence("need EHLO/HELO first");
+        }
+        if (!tx.isOpen()) {
+            return outOfSequence("need MAIL command");
+        }
+        MailAddress rcpt;
+        try {
+            rcpt = PathParser.parseRcptTo(arg, config.defaultDomain());
+        } catch (PathSyntaxException e) {
+            if (e.kind() == PathSyntaxException.Kind.UNKNOWN_PARAMETER) {
+                // RFC 5321 §4.2.2: 555 parameter not recognized
+                return Reply.of(555, "5.5.4", "Unsupported option");
+            }
+            // RFC 5321 §4.2.3: 501 syntax error in parameters
+            return Reply.of(501, "5.1.3", "Bad recipient address syntax");
+        }
+        Reply reply = policy.check(rcpt, tx.acceptedCount());
+        if (reply.code() == 250) {
+            tx.addRecipient(rcpt);
+        } else {
+            LOG.warning(() -> "[" + id + "] reject RCPT <" + rcpt.localPart() + "@" + rcpt.domain()
+                    + ">: " + reply.code() + " " + reply.enhanced() + " " + reply.lines().getFirst());
+        }
+        return reply;
+    }
+
+    /** DATA (RFC 5321 §4.1.1.4); returns false when the session should end. */
+    private boolean data() throws IOException {
+        if (clientName == null) {
+            send(outOfSequence("need EHLO/HELO first"));
+            return true;
+        }
+        if (!tx.isOpen()) {
+            send(outOfSequence("need MAIL command"));
+            return true;
+        }
+        if (tx.acceptedCount() == 0) {
+            send(outOfSequence("need RCPT command"));
+            return true;
+        }
+        String queueId = QueueIds.next();
+        // RFC 5321 §4.1.1.4: 354 start mail input
+        send(Reply.of(354, null, "End data with <CR><LF>.<CR><LF>"));
+        DataResult body;
+        try {
+            body = DataReader.read(reader.getStream(), config.messageSizeLimit());
+        } catch (SocketTimeoutException e) {
+            // RFC 5321 §4.5.3.2: server timeout; 421 and close
+            send(Reply.of(421, "4.4.2", config.hostname() + " Error: timeout exceeded"));
+            return false;
+        }
+        send(finish(body, queueId));
+        tx.reset(); // RFC 5321 §4.1.1.4: the transaction ends with the reply
+        return true;
+    }
+
+    private Reply finish(DataResult body, String queueId) {
+        if (body.bareCrOrLf()) {
+            // RFC 5321 §2.3.8: bare CR / LF are not allowed; 550 permanent failure
+            return Reply.of(550, "5.6.0", "Message contains bare CR or LF");
+        }
+        if (body.tooLarge()) {
+            // RFC 1870 §6: 552 message size exceeds fixed maximum
+            return Reply.of(552, "5.3.4", "Message size exceeds fixed limit");
+        }
+        String ip = socket.getRemoteSocketAddress() instanceof InetSocketAddress a
+                ? a.getAddress().getHostAddress() : "unknown";
+        ZonedDateTime now = ZonedDateTime.now();
+        List<RecipientCopy> copies = new ArrayList<>();
+        for (MailAddress rcpt : tx.recipients()) {
+            String header = ReceivedHeader.build(clientName, ip, config.hostname(), extended,
+                    queueId, rcpt, now);
+            copies.add(new RecipientCopy(rcpt, header.getBytes(StandardCharsets.US_ASCII)));
+        }
+        try {
+            store.deliver(new Delivery(tx.reversePath(), copies, body.content(), id));
+        } catch (MailStoreException e) {
+            LOG.warning(() -> "[" + id + "] delivery failed: " + e.getMessage());
+            for (Throwable suppressed : e.getSuppressed()) {
+                LOG.warning(() -> "[" + id + "] delivery failed: " + suppressed.getMessage());
+            }
+            // RFC 5321 §4.2.1, §4.5.4.1: 451 local error in processing, client retries later
+            return Reply.of(451, "4.3.0", "Error: queue file write error");
+        }
+        // RFC 5321 §4.1.1.4: 250 after the message is accepted
+        return Reply.of(250, "2.0.0", "Ok: queued as " + queueId);
+    }
+
     /** EHLO / HELO (RFC 5321 §4.1.1.1). The argument ends up in a header, so it must be plain. */
     private Reply greet(boolean ehlo, String arg) {
         if (!isPlainArgument(arg)) {
@@ -141,6 +278,7 @@ final class SmtpSession implements Runnable {
         }
         clientName = arg;
         extended = ehlo;
+        tx.reset(); // RFC 5321 §4.1.4: EHLO / HELO clears the transaction
         if (!ehlo) {
             // RFC 5321 §4.1.1.1: HELO answers 250 with our name
             return Reply.of(250, null, config.hostname());
