@@ -33,16 +33,16 @@ Postfix + Dovecot 의 핵심 구조를 Java 로 다시 만든, 학습용 미니 
 
 실제 서버 대응: Postfix `smtpd` + local delivery
 
-- [ ] TCP 연결을 받으면 `220` 인사 응답을 보낸다.
-- [ ] `EHLO`/`HELO`, `MAIL FROM`, `RCPT TO`, `DATA`, `RSET`, `NOOP`, `QUIT` 를 처리한다.
-- [ ] 명령 순서가 틀리면 `503` 으로 응답한다. (예: `MAIL FROM` 전에 `RCPT TO`)
-- [ ] 설정된 내 도메인이 아닌 수신자는 5xx 로 거부한다. (오픈 릴레이 방지, 예: `554 5.7.1 Relay access denied`)
-- [ ] 없는 사용자는 `550` 으로 거부한다.
-- [ ] `DATA` 는 `.` 한 줄로 끝나고, 줄 맨 앞의 점 처리(dot-stuffing)를 지킨다.
-- [ ] 크기 제한을 넘는 메일은 `552` 로 거부한다.
-- [ ] 받은 메일에 `Received:` 헤더를 추가해서 사용자별 Maildir 의 `new/` 에 저장한다.
-- [ ] 연결 · 명령 · 저장 결과를 로그로 남긴다.
-- [ ] 확인 방법: `swaks` 로 보낸 메일이 Maildir 에 파일로 생긴다.
+- [x] TCP 연결을 받으면 `220` 인사 응답을 보낸다.
+- [x] `EHLO`/`HELO`, `MAIL FROM`, `RCPT TO`, `DATA`, `RSET`, `NOOP`, `QUIT` 를 처리한다.
+- [x] 명령 순서가 틀리면 `503` 으로 응답한다. (예: `MAIL FROM` 전에 `RCPT TO`)
+- [x] 설정된 내 도메인이 아닌 수신자는 5xx 로 거부한다. (오픈 릴레이 방지, 예: `554 5.7.1 Relay access denied`)
+- [x] 없는 사용자는 `550` 으로 거부한다.
+- [x] `DATA` 는 `.` 한 줄로 끝나고, 줄 맨 앞의 점 처리(dot-stuffing)를 지킨다.
+- [x] 크기 제한을 넘는 메일은 `552` 로 거부한다.
+- [x] 받은 메일에 `Received:` 헤더를 추가해서 사용자별 Maildir 의 `new/` 에 저장한다.
+- [x] 연결 · 명령 · 저장 결과를 로그로 남긴다.
+- [x] 확인 방법: `swaks` 로 보낸 메일이 Maildir 에 파일로 생긴다.
 
 ### v0.2 — POP3
 
@@ -112,6 +112,8 @@ Postfix + Dovecot 의 핵심 구조를 Java 로 다시 만든, 학습용 미니 
 | 로깅 | java.util.logging · SLF4J + Logback | 의존성 vs 편의성 |
 | 배포 형태 | 실행 가능한 JAR · Docker 이미지 | v0.3 의 두 인스턴스 테스트 |
 | CI | GitHub Actions 빌드 · 테스트 | 빌드 도구가 정해진 뒤 추가 |
+
+v0.1 에서 결정됨 → [v0.1 설계 문서](superpowers/specs/2026-12-17-v0.1-smtp-maildir-design.md)
 
 ## 9. 성공의 모습
 

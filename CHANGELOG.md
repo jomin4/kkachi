@@ -5,8 +5,18 @@
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-17
+
 ### Added
 
+- SMTP 수신 (기본 `127.0.0.1:2525`): `EHLO`/`HELO`, `MAIL FROM`, `RCPT TO`, `DATA`, `RSET`, `NOOP`, `QUIT`, 명령 순서 오류 `503`, 크기 초과 `552`
+- `EHLO` 확장 `SIZE`, `8BITMIME`, `ENHANCEDSTATUSCODES`
+- 오픈 릴레이 방지: 내 도메인이 아닌 수신자는 `554 5.7.1 Relay access denied`, 없는 사용자는 `550`
+- Maildir 두 단계 저장 (`tmp/` → fsync → `new/`), 받은 메일에 `Return-Path:` · `Received:` 헤더 추가
+- 설정 파일 `config/kkachi.conf` (Postfix `main.cf` 식) 와 사용자 파일 `config/users` (Dovecot passwd-file 식)
+- maillog 식 로그 (연결 · 명령 · 저장 결과), 선택적 파일 로그
+- Gradle 멀티 모듈 구성 (`kkachi-common` · `kkachi-store` · `kkachi-smtp` · `kkachi-server`)과 GitHub Actions CI
+- README 빠른 시작 (Windows/WSL 안내 포함)
 - 프로젝트 브리프, 로고 · 배너, README, 기여 안내, 보안 정책
 - 메일서버 · systemctl 정리 노트 (`docs/notes/`)
 - `.gitattributes` — 줄 끝을 LF 로 통일하고 프로토콜 픽스처의 CRLF 는 보존
