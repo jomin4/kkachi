@@ -1,0 +1,86 @@
+package kkachi.smtp;
+
+import java.io.IOException;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import kkachi.store.MailStore;
+
+/** Listens for SMTP connections and runs one {@link SmtpSession} per connection (spec section 8.1). */
+public final class SmtpServer implements AutoCloseable {
+
+    private static final Logger LOG = Logger.getLogger("smtpd");
+
+    private final SmtpConfig config;
+    private final RecipientPolicy policy;
+    private final MailStore store;
+    private final Set<SmtpSession> sessions = ConcurrentHashMap.newKeySet();
+    private final AtomicLong connectionCounter = new AtomicLong();
+    private final AtomicBoolean closed = new AtomicBoolean();
+    private volatile ServerSocket listener;
+
+    public SmtpServer(SmtpConfig config, RecipientPolicy policy, MailStore store) {
+        this.config = config;
+        this.policy = policy;
+        this.store = store;
+    }
+
+    /** Binds the listener and runs the accept loop on a virtual thread; returns at once. */
+    public void start() throws IOException {
+        ServerSocket socket = new ServerSocket(config.port(), 50, config.bindAddress());
+        listener = socket;
+        Thread.ofVirtual().name("smtp-accept").start(() -> acceptLoop(socket));
+    }
+
+    /** The port actually bound (useful when configured as 0). */
+    public int port() {
+        return listener.getLocalPort();
+    }
+
+    private void acceptLoop(ServerSocket socket) {
+        while (!socket.isClosed()) {
+            Socket client;
+            try {
+                client = socket.accept();
+            } catch (IOException e) {
+                if (!socket.isClosed()) {
+                    LOG.log(Level.WARNING, "accept failed: {0}", e.toString());
+                }
+                return;
+            }
+            SmtpSession session = new SmtpSession(
+                    client, "c" + connectionCounter.incrementAndGet(), config, policy, store,
+                    sessions::remove);
+            sessions.add(session);
+            if (closed.get()) {
+                // close() may have taken its snapshot before this session was added
+                session.shutdown();
+            }
+            Thread.ofVirtual().name("smtp-" + session.id()).start(session);
+        }
+    }
+
+    /**
+     * Stops listening, then tells every open session {@code 421 4.3.2} and closes it
+     * (spec section 8.1). Safe to call more than once.
+     */
+    @Override
+    public void close() {
+        if (!closed.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            listener.close();
+        } catch (IOException e) {
+            LOG.log(Level.WARNING, "closing listener failed: {0}", e.toString());
+        }
+        for (SmtpSession session : sessions) {
+            session.shutdown();
+        }
+    }
+}
