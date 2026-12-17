@@ -8,6 +8,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import java.util.stream.Stream;
 import kkachi.common.ConfigException;
 import kkachi.smtp.SmtpTestClient;
@@ -86,5 +90,33 @@ class KkachiEndToEndTest {
         kkachi.close();
         kkachi.close();
         kkachi.awaitClose();
+    }
+
+    @Test
+    void closeLogsStoppedOnce(@TempDir Path d) throws Exception {
+        List<String> messages = new CopyOnWriteArrayList<>();
+        Handler capture = new Handler() {
+            @Override
+            public void publish(LogRecord r) {
+                messages.add(r.getMessage());
+            }
+
+            @Override
+            public void flush() {}
+
+            @Override
+            public void close() {}
+        };
+        Logger logger = Logger.getLogger("kkachi");
+        logger.addHandler(capture);
+        try {
+            Kkachi kkachi = Kkachi.start(config(d, USERS, ""));
+            kkachi.close();
+            kkachi.close();
+            kkachi.awaitClose();
+        } finally {
+            logger.removeHandler(capture);
+        }
+        assertThat(messages).filteredOn(m -> m.equals(": stopped")).hasSize(1);
     }
 }

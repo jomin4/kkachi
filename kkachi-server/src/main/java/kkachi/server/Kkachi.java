@@ -3,6 +3,7 @@ package kkachi.server;
 import java.io.IOException;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Logger;
 import kkachi.common.PasswdFileUserDirectory;
 import kkachi.smtp.RecipientPolicy;
@@ -16,6 +17,7 @@ public final class Kkachi implements AutoCloseable {
     private static final Logger LOG = Logger.getLogger("kkachi");
 
     private final SmtpServer smtp;
+    private final AtomicBoolean closing = new AtomicBoolean();
     private final CountDownLatch closed = new CountDownLatch(1);
 
     private Kkachi(SmtpServer smtp) {
@@ -52,12 +54,17 @@ public final class Kkachi implements AutoCloseable {
         closed.await();
     }
 
+    /** Stops the SMTP listener and its sessions; safe to call more than once and from any thread. */
     @Override
     public void close() {
-        if (closed.getCount() == 0) {
+        if (!closing.compareAndSet(false, true)) {
             return;
         }
-        smtp.close();
-        closed.countDown();
+        try {
+            smtp.close();
+            LOG.info(": stopped");
+        } finally {
+            closed.countDown();
+        }
     }
 }

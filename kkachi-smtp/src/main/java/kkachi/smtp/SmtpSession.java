@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
@@ -27,6 +28,10 @@ import kkachi.store.RecipientCopy;
 final class SmtpSession implements Runnable {
 
     private static final Logger LOG = Logger.getLogger("smtpd");
+    /** How long {@link #shutdown()} waits for a reply or delivery in progress to finish. */
+    private static final long LOCK_WAIT_MILLIS = 1000;
+    /** How long the 421 write in {@link #shutdown()} may block before the socket is closed. */
+    private static final long SHUTDOWN_WRITE_MILLIS = 1000;
 
     private final Socket socket;
     private final String id;
@@ -37,6 +42,7 @@ final class SmtpSession implements Runnable {
     private final String peer;
     private final ReentrantLock writeLock = new ReentrantLock();
     private volatile boolean closed;
+    private final CountDownLatch finished = new CountDownLatch(1);
     private int commandCount;
 
     /** The accepted EHLO / HELO argument; later written into the Received header. */
@@ -76,7 +82,16 @@ final class SmtpSession implements Runnable {
             closeSocket();
             onFinished.accept(this);
             LOG.info(() -> "[" + id + "] disconnect from " + peer + " commands=" + commandCount);
+            finished.countDown();
         }
+    }
+
+    /**
+     * Waits until {@link #run()} has ended or {@code deadlineNanos} (a {@link System#nanoTime()}
+     * value) has passed.
+     */
+    void awaitFinished(long deadlineNanos) throws InterruptedException {
+        finished.await(deadlineNanos - System.nanoTime(), TimeUnit.NANOSECONDS);
     }
 
     private void converse(CommandLineReader reader) throws IOException {
@@ -233,7 +248,19 @@ final class SmtpSession implements Runnable {
             send(Reply.of(421, "4.4.2", config.hostname() + " Error: timeout exceeded"));
             return false;
         }
-        send(finish(body, queueId));
+        // Hold the write lock from the end of DATA until the reply is sent, so that a shutdown
+        // waits for the delivery and its 421 can only follow the reply, never replace it.
+        writeLock.lock();
+        try {
+            if (closed) {
+                // Shut down before the message was taken: the client got no reply and will retry,
+                // so storing it now would only create a duplicate.
+                return false;
+            }
+            send(finish(body, queueId));
+        } finally {
+            writeLock.unlock();
+        }
         tx.reset(); // RFC 5321 §4.1.1.4: the transaction ends with the reply
         return true;
     }
@@ -325,32 +352,49 @@ final class SmtpSession implements Runnable {
 
     /**
      * Server shutdown: 421 to the client, then close. Safe to call from another thread.
-     * A writer stuck on a client that never reads holds the lock, so wait only briefly and
-     * then just close the socket; that unblocks the writer with an IOException.
+     * The session holds the lock while it delivers a message and sends the reply, so the 421
+     * comes after that reply. A writer stuck on a client that never reads also holds the lock,
+     * so wait only briefly and then just close the socket; that unblocks the writer with an
+     * IOException. A delivery in progress is file I/O only and still completes.
      */
     void shutdown() {
         boolean locked = false;
         try {
-            locked = writeLock.tryLock(1, TimeUnit.SECONDS);
+            locked = writeLock.tryLock(LOCK_WAIT_MILLIS, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
         try {
             if (locked && !closed) {
-                try {
-                    // RFC 5321 §3.8, §4.2.2: 421 service not available, closing channel
-                    socket.getOutputStream()
-                            .write(Reply.of(421, "4.3.2", "Service shutting down").bytes());
-                    socket.getOutputStream().flush();
-                } catch (IOException e) {
-                    LOG.log(Level.FINE, "[{0}] shutdown reply failed: {1}", new Object[] {id, e});
-                }
+                send421Bounded();
             }
         } finally {
             closeSocket();
             if (locked) {
                 writeLock.unlock();
             }
+        }
+    }
+
+    /** Writes the 421; a client whose receive buffer is full gets its socket closed instead. */
+    private void send421Bounded() {
+        Thread watchdog = Thread.ofVirtual().name("smtp-" + id + "-shutdown").start(() -> {
+            try {
+                Thread.sleep(SHUTDOWN_WRITE_MILLIS);
+                closeSocket();
+            } catch (InterruptedException e) {
+                // the write finished in time
+            }
+        });
+        try {
+            // RFC 5321 §3.8, §4.2.2: 421 service not available, closing channel
+            OutputStream out = socket.getOutputStream();
+            out.write(Reply.of(421, "4.3.2", "Service shutting down").bytes());
+            out.flush();
+        } catch (IOException e) {
+            LOG.log(Level.FINE, "[{0}] shutdown reply failed: {1}", new Object[] {id, e});
+        } finally {
+            watchdog.interrupt();
         }
     }
 
