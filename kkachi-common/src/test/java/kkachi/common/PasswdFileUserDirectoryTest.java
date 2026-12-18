@@ -21,7 +21,7 @@ class PasswdFileUserDirectoryTest {
 
     @Test
     void loadsUsersAndIgnoresComments(@TempDir Path d) throws Exception {
-        Path file = write(d, "# c\n\nalice@kkachi.test:\nbob@kkachi.test:secret\n");
+        Path file = write(d, "# c\n\nalice@kkachi.test:\nbob@kkachi.test:\n");
 
         PasswdFileUserDirectory dir = PasswdFileUserDirectory.load(file);
 
@@ -76,5 +76,57 @@ class PasswdFileUserDirectoryTest {
         assertThatThrownBy(() -> PasswdFileUserDirectory.load(file))
                 .isInstanceOf(ConfigException.class)
                 .hasMessageContaining(":2:");
+    }
+
+    private static String hash(String password) {
+        return PasswordHash.create(password.toCharArray());
+    }
+
+    @Test
+    void authenticatesWithCorrectPassword(@TempDir Path d) throws Exception {
+        PasswdFileUserDirectory dir = PasswdFileUserDirectory.load(
+                write(d, "alice@kkachi.test:" + hash("pw1") + "\n"));
+
+        assertThat(dir.authenticate("alice@kkachi.test", "pw1".toCharArray()))
+                .contains(MailAddress.parse("alice@kkachi.test"));
+    }
+
+    @Test
+    void loginIsCaseInsensitiveLikeSmtp(@TempDir Path d) throws Exception {
+        PasswdFileUserDirectory dir = PasswdFileUserDirectory.load(
+                write(d, "alice@kkachi.test:" + hash("pw1") + "\n"));
+
+        assertThat(dir.authenticate("Alice@KKACHI.test", "pw1".toCharArray()))
+                .contains(MailAddress.parse("alice@kkachi.test"));
+    }
+
+    @Test
+    void failsForWrongPasswordUnknownUserEmptyFieldAndBadSyntax(@TempDir Path d) throws Exception {
+        PasswdFileUserDirectory dir = PasswdFileUserDirectory.load(write(d,
+                "alice@kkachi.test:" + hash("pw1") + "\npostmaster@kkachi.test:\n"));
+
+        assertThat(dir.authenticate("alice@kkachi.test", "wrong".toCharArray())).isEmpty();
+        assertThat(dir.authenticate("nobody@kkachi.test", "pw1".toCharArray())).isEmpty();
+        assertThat(dir.authenticate("postmaster@kkachi.test", "".toCharArray())).isEmpty();
+        assertThat(dir.authenticate("not an address", "pw1".toCharArray())).isEmpty();
+    }
+
+    @Test
+    void v01UsersFileStillLoads(@TempDir Path d) throws Exception {
+        PasswdFileUserDirectory dir = PasswdFileUserDirectory.load(
+                write(d, "alice@kkachi.test:\nbob@kkachi.test:  \n"));
+
+        assertThat(dir.users()).hasSize(2);
+        assertThat(dir.exists(MailAddress.parse("BOB@kkachi.test"))).isTrue();
+    }
+
+    @Test
+    void rejectsMalformedPasswordFieldWithoutLeakingIt(@TempDir Path d) throws Exception {
+        Path file = write(d, "bob@kkachi.test:{PLAIN}hunter2\n");
+
+        assertThatThrownBy(() -> PasswdFileUserDirectory.load(file))
+                .isInstanceOf(ConfigException.class)
+                .hasMessageContaining("users:1: invalid password field")
+                .satisfies(e -> assertThat(e.toString()).doesNotContain("hunter2"));
     }
 }
