@@ -152,4 +152,43 @@ class Pop3SecurityTest {
                 .noneMatch(m -> m.contains("{PBKDF2"));
         assertThat(messages).anyMatch(m -> m.endsWith("< PASS ****"));
     }
+
+    @Test
+    void passVariantsAreMaskedInLog() {
+        List<String> messages = new CopyOnWriteArrayList<>();
+        SimpleFormatter formatter = new SimpleFormatter();
+        Handler handler = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                messages.add(formatter.formatMessage(record));
+            }
+
+            @Override
+            public void flush() {}
+
+            @Override
+            public void close() {}
+        };
+        Logger log = Logger.getLogger("pop3d");
+        log.addHandler(handler);
+        try {
+            start(Pop3ServerFixture.fastConfig());
+            try (Pop3TestClient c = fixture.connect()) {
+                c.readLine();
+                c.send("pass\tsecret-tab\r\n");
+                c.readLine();
+                c.send(" PASS secret-lead\r\n");
+                c.readLine();
+                c.send("PASS\r\n");
+                c.readLine();
+            }
+            fixture.close();
+        } finally {
+            log.removeHandler(handler);
+        }
+        assertThat(messages).noneMatch(m -> m.contains("secret-tab"))
+                .noneMatch(m -> m.contains("secret-lead"));
+        assertThat(messages.stream().filter(m -> m.endsWith("< PASS ****")).count())
+                .isEqualTo(3);
+    }
 }

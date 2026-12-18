@@ -2,11 +2,13 @@ package kkachi.pop3;
 
 import java.io.BufferedInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -58,6 +60,14 @@ final class Pop3Session implements Session {
     private String pendingUser;
     private int authFailures;
     private Mailbox mailbox;
+    private MailAddress user;
+    private List<MailboxMessage> messages = List.of();
+    private boolean[] deleted = new boolean[0];
+    private int retrCount;
+    private int deleCount;
+    private boolean loggedOut;
+    private String endReason = "disconnect";
+    private volatile boolean shuttingDown;
 
     Pop3Session(Socket socket, String id, Pop3Config config, Authenticator authenticator,
             MailboxStore store, Consumer<Session> onFinished) {
@@ -88,9 +98,14 @@ final class Pop3Session implements Session {
         } catch (IOException e) {
             // client dropped or we were shut down: end quietly
         } finally {
-            // The lock must be released whatever happened (RFC 1939 §8: no update without QUIT).
+            // The lock must be released whatever happened (RFC 1939 §6: no deletion without QUIT).
             if (mailbox != null) {
                 mailbox.close();
+                if (!loggedOut) {
+                    String reason = shuttingDown ? "shutdown" : endReason;
+                    LOG.info(() -> "[" + id + "] logout user=" + user + " retr=" + retrCount
+                            + " dele=" + deleCount + " reason=" + reason + " deleted=0");
+                }
             }
             closeSocket();
             onFinished.accept(this);
@@ -119,6 +134,7 @@ final class Pop3Session implements Session {
                 continue;
             } catch (SocketTimeoutException e) {
                 // RFC 1939 §3: autologout after inactivity; the update state is not entered
+                endReason = "timeout";
                 send("-ERR autologout: idle too long");
                 return;
             }
@@ -158,12 +174,139 @@ final class Pop3Session implements Session {
                 }
             }
             // RFC 1939 §3: these commands exist, but only in the TRANSACTION state
-            case "STAT", "LIST", "RETR", "DELE", "RSET", "TOP", "UIDL" ->
+            case "STAT", "LIST", "RETR", "DELE", "RSET", "UIDL" -> {
+                if (state == State.TRANSACTION) {
+                    transaction(verb, arg);
+                } else {
                     send("-ERR command not valid in this state");
-            // RFC 1939 §9: a negative status indicator for anything else
+                }
+            }
+            // RFC 1939 §3: a negative status indicator for anything else (TOP is optional)
             default -> send("-ERR unknown command");
         }
         return true;
+    }
+
+    /** The TRANSACTION commands (RFC 1939 §5); {@code arg} is everything after the first space. */
+    private void transaction(String verb, String arg) throws IOException {
+        switch (verb) {
+            case "STAT" -> stat();
+            case "LIST" -> listing(arg, false);
+            case "UIDL" -> listing(arg, true);
+            case "RETR" -> retr(arg);
+            case "DELE" -> dele(arg);
+            case "RSET" -> {
+                Arrays.fill(deleted, false); // RFC 1939 §5: RSET unmarks every message
+                send("+OK");
+            }
+            default -> throw new IllegalStateException(verb);
+        }
+    }
+
+    /**
+     * Resolves a message-number argument to a list index. Only plain decimal digits in
+     * 1..list size are accepted, and a message marked deleted counts as absent (RFC 1939 §5).
+     * Returns -1 when there is no such message.
+     */
+    private int messageIndex(String arg) {
+        if (arg.isEmpty() || arg.length() > 9) {
+            return -1;
+        }
+        for (int i = 0; i < arg.length(); i++) {
+            if (arg.charAt(i) < '0' || arg.charAt(i) > '9') {
+                return -1;
+            }
+        }
+        int number = Integer.parseInt(arg);
+        if (number < 1 || number > messages.size() || deleted[number - 1]) {
+            return -1;
+        }
+        return number - 1;
+    }
+
+    private void noSuchMessage() throws IOException {
+        send("-ERR no such message"); // RFC 1939 §5
+    }
+
+    /** STAT: count and total size of the messages not marked deleted (RFC 1939 §5). */
+    private void stat() throws IOException {
+        int count = 0;
+        long total = 0;
+        for (int i = 0; i < messages.size(); i++) {
+            if (!deleted[i]) {
+                count++;
+                total += messages.get(i).size();
+            }
+        }
+        send("+OK " + count + " " + total);
+    }
+
+    /** LIST and UIDL, with or without a message number (RFC 1939 §5 and §7). */
+    private void listing(String arg, boolean uidl) throws IOException {
+        if (!arg.isEmpty()) {
+            int index = messageIndex(arg);
+            if (index < 0) {
+                noSuchMessage();
+                return;
+            }
+            send("+OK " + (index + 1) + " " + describe(messages.get(index), uidl));
+            return;
+        }
+        List<String> lines = new ArrayList<>();
+        for (int i = 0; i < messages.size(); i++) {
+            if (!deleted[i]) {
+                lines.add((i + 1) + " " + describe(messages.get(i), uidl));
+            }
+        }
+        sendMultiline("+OK", lines);
+    }
+
+    private static String describe(MailboxMessage m, boolean uidl) {
+        return uidl ? m.uidl() : Long.toString(m.size());
+    }
+
+    /**
+     * RETR (RFC 1939 §5). A failure to open the file is an ordinary -ERR; a failure after the
+     * "+OK" cannot be reported in the response format, so it ends the connection.
+     */
+    private void retr(String arg) throws IOException {
+        int index = messageIndex(arg);
+        if (index < 0) {
+            noSuchMessage();
+            return;
+        }
+        InputStream content;
+        try {
+            content = mailbox.openContent(messages.get(index));
+        } catch (IOException e) {
+            LOG.warning(() -> "[" + id + "] cannot read message " + (index + 1) + ": "
+                    + e.getMessage());
+            send("-ERR cannot read message"); // RFC 1939 §3: negative status indicator
+            return;
+        }
+        retrCount++;
+        writeLock.lock(); // one reply in progress: a shutdown waits, then closes the socket
+        try (content) {
+            if (closed) {
+                return;
+            }
+            send("+OK message follows"); // RFC 1939 §5
+            MessageWriter.write(content, socket.getOutputStream());
+        } finally {
+            writeLock.unlock();
+        }
+    }
+
+    /** DELE only marks the message; the file goes away at QUIT (RFC 1939 §5, §6). */
+    private void dele(String arg) throws IOException {
+        int index = messageIndex(arg);
+        if (index < 0) {
+            noSuchMessage();
+            return;
+        }
+        deleted[index] = true;
+        deleCount++;
+        send("+OK message " + (index + 1) + " deleted"); // RFC 1939 §5
     }
 
     /** CAPA (RFC 2449 §5); the tag lines are USER, UIDL, RESP-CODES and AUTH-RESP-CODE. */
@@ -176,8 +319,30 @@ final class Pop3Session implements Session {
     private boolean quit() throws IOException {
         if (state == State.TRANSACTION) {
             state = State.UPDATE; // RFC 1939 §6: only QUIT enters the UPDATE state
-            int failed = mailbox.commit(List.of());
-            send(failed == 0 ? "+OK bye" : "-ERR some deleted messages not removed");
+            List<MailboxMessage> marked = new ArrayList<>();
+            for (int i = 0; i < messages.size(); i++) {
+                if (deleted[i]) {
+                    marked.add(messages.get(i));
+                }
+            }
+            // Hold the write lock from the first delete until the reply is sent, so that a
+            // shutdown waits and its SYS/TEMP can only follow the reply (spec section 8.1).
+            writeLock.lock();
+            try {
+                if (closed) {
+                    return false; // shut down before the update began: nothing is deleted
+                }
+                int failed = mailbox.commit(marked);
+                loggedOut = true;
+                int removed = marked.size() - failed;
+                LOG.info(() -> "[" + id + "] logout user=" + user + " retr=" + retrCount
+                        + " dele=" + deleCount + " deleted=" + removed + " kept="
+                        + (messages.size() - removed));
+                // RFC 1939 §6: +OK, or -ERR when some deletions failed
+                send(failed == 0 ? "+OK bye" : "-ERR some deleted messages not removed");
+            } finally {
+                writeLock.unlock();
+            }
         } else {
             send("+OK bye");
         }
@@ -238,7 +403,7 @@ final class Pop3Session implements Session {
         try {
             opened = store.open(user);
         } catch (MailboxLockedException e) {
-            // RFC 3206 §4: IN-USE; RFC 1939 §8: exclusive access to the mailbox
+            // RFC 2449 §8.1.2: IN-USE; RFC 1939 §4: the maildrop is locked exclusively
             send("-ERR [IN-USE] Mailbox is locked by another session");
             return true;
         } catch (MailStoreException e) {
@@ -249,8 +414,10 @@ final class Pop3Session implements Session {
             return true;
         }
         mailbox = opened;
+        this.user = user;
         state = State.TRANSACTION; // RFC 1939 §3: successful login enters TRANSACTION
-        List<MailboxMessage> messages = opened.messages();
+        messages = opened.messages();
+        deleted = new boolean[messages.size()];
         long total = messages.stream().mapToLong(MailboxMessage::size).sum();
         LOG.info(() -> "[" + id + "] login user=" + user + " messages=" + messages.size()
                 + " size=" + total + " moved_to_cur=" + opened.movedToCur());
@@ -296,6 +463,7 @@ final class Pop3Session implements Session {
      */
     @Override
     public void shutdown() {
+        shuttingDown = true;
         boolean locked = false;
         try {
             locked = writeLock.tryLock(LOCK_WAIT_MILLIS, TimeUnit.MILLISECONDS);
@@ -348,9 +516,12 @@ final class Pop3Session implements Session {
 
     /** The log never sees the password; control characters are escaped by the log formatter. */
     private static String logged(String command) {
-        int space = command.indexOf(' ');
-        String verb = space < 0 ? command : command.substring(0, space);
-        return verb.equalsIgnoreCase("PASS") ? verb + " ****" : command;
+        // Mask whenever the line starts with PASS, whatever follows it (tab, no space, ...).
+        String stripped = command.strip();
+        if (stripped.regionMatches(true, 0, "PASS", 0, 4)) {
+            return "PASS ****";
+        }
+        return command;
     }
 
     private static String describePeer(Socket socket) {
