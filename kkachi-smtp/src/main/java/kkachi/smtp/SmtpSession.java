@@ -19,6 +19,7 @@ import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import kkachi.common.MailAddress;
+import kkachi.common.QueueIds;
 import kkachi.common.net.CommandLineReader;
 import kkachi.common.net.LineTooLongException;
 import kkachi.common.net.Session;

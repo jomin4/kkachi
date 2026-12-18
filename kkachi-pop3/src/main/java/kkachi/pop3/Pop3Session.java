@@ -24,6 +24,7 @@ import kkachi.common.Authenticator;
 import kkachi.common.MailAddress;
 import kkachi.common.net.CommandLineReader;
 import kkachi.common.net.LineTooLongException;
+import kkachi.common.net.MessageWriter;
 import kkachi.common.net.Session;
 import kkachi.store.MailStoreException;
 import kkachi.store.Mailbox;
