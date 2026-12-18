@@ -34,7 +34,8 @@ public final class Kkachi implements AutoCloseable {
         MaildirStore store = new MaildirStore(config.mailRoot(), config.myhostname());
         SmtpConfig smtpConfig = config.toSmtpConfig();
         RecipientPolicy policy = new RecipientPolicy(
-                Set.copyOf(config.mydestination()), users, config.smtpdRecipientLimit());
+                Set.copyOf(config.mydestination()), users, config.smtpdRecipientLimit(),
+                java.util.List.of()); // TODO(Task 9): mynetworks setting
         SmtpServer smtp = new SmtpServer(smtpConfig, policy, store);
         smtp.start();
         // One loaded users file serves both RecipientPolicy and POP3 login.

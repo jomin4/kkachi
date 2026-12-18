@@ -35,7 +35,7 @@ class MaildirStoreTest {
     }
 
     private static Delivery delivery(String reversePath, RecipientCopy... copies) {
-        return new Delivery(reversePath, List.of(copies), MESSAGE, "c1");
+        return new Delivery(reversePath, List.of(copies), MESSAGE, "c1", "Q1", new byte[0], BodyType.SEVEN_BIT);
     }
 
     private static List<Path> list(Path dir) throws IOException {

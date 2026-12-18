@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import kkachi.common.MailAddress;
+import kkachi.store.BodyType;
 import org.junit.jupiter.api.Test;
 
 class PathParserTest {
@@ -18,6 +19,15 @@ class PathParserTest {
                 .isInstanceOfSatisfying(
                         PathSyntaxException.class,
                         e -> assertThat(e.kind()).isEqualTo(PathSyntaxException.Kind.SYNTAX));
+    }
+
+    @Test
+    void bodyKeywordIsKept() throws Exception {
+        assertThat(PathParser.parseMailFrom("FROM:<a@b.test> BODY=8bitmime").body())
+                .isEqualTo(BodyType.EIGHT_BIT_MIME);
+        assertThat(PathParser.parseMailFrom("FROM:<a@b.test> BODY=7BIT").body())
+                .isEqualTo(BodyType.SEVEN_BIT);
+        assertThat(PathParser.parseMailFrom("FROM:<a@b.test>").body()).isEqualTo(BodyType.SEVEN_BIT);
     }
 
     @Test

@@ -5,8 +5,10 @@ import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.Set;
 import kkachi.common.UserDirectory;
+import kkachi.common.net.Cidr;
 import kkachi.store.MailStore;
 import kkachi.store.MaildirStore;
 
@@ -41,8 +43,12 @@ public final class SmtpServerFixture implements AutoCloseable {
     }
 
     public static SmtpServerFixture start(SmtpConfig config, MailStore store) {
+        return start(config, store, List.of());
+    }
+
+    public static SmtpServerFixture start(SmtpConfig config, MailStore store, List<Cidr> mynetworks) {
         UserDirectory users = address -> USERS.contains(address.key());
-        RecipientPolicy policy = new RecipientPolicy(Set.of(config.defaultDomain()), users, 100);
+        RecipientPolicy policy = new RecipientPolicy(Set.of(config.defaultDomain()), users, 100, mynetworks);
         SmtpServer server = new SmtpServer(config, policy, store);
         try {
             server.start();

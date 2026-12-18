@@ -4,6 +4,7 @@ import java.util.Locale;
 import java.util.OptionalLong;
 import kkachi.common.AddressSyntaxException;
 import kkachi.common.MailAddress;
+import kkachi.store.BodyType;
 
 /** Parses the arguments of MAIL and RCPT (RFC 5321 §4.1.1.2, §4.1.1.3). */
 public final class PathParser {
@@ -18,6 +19,7 @@ public final class PathParser {
             parseAddress(path);
         }
         OptionalLong size = OptionalLong.empty();
+        BodyType body = BodyType.SEVEN_BIT;
         for (String param : parts[1].trim().split("\\s+")) {
             if (param.isEmpty()) {
                 continue;
@@ -28,8 +30,10 @@ public final class PathParser {
             switch (name) {
                 case "SIZE" -> size = OptionalLong.of(parseSize(value));
                 case "BODY" -> {
-                    String v = value.toUpperCase(Locale.ROOT);
-                    if (!v.equals("7BIT") && !v.equals("8BITMIME")) {
+                    // RFC 6152 §2: keep the value so relaying can pass it on
+                    try {
+                        body = BodyType.fromKeyword(value);
+                    } catch (IllegalArgumentException e) {
                         throw new PathSyntaxException(
                                 PathSyntaxException.Kind.UNKNOWN_PARAMETER, "unsupported BODY value");
                     }
@@ -38,7 +42,7 @@ public final class PathParser {
                         PathSyntaxException.Kind.UNKNOWN_PARAMETER, "unknown parameter " + name);
             }
         }
-        return new MailFromArgs(path, size);
+        return new MailFromArgs(path, size, body);
     }
 
     /** Parses {@code TO:<path>}; the source route is dropped, bare {@code postmaster} is expanded. */

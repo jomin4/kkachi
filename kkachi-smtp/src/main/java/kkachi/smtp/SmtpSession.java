@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.ZonedDateTime;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
@@ -198,7 +199,7 @@ final class SmtpSession implements Session {
             // RFC 1870 §6: 552 declared size exceeds the fixed maximum
             return Reply.of(552, "5.3.4", "Message size exceeds fixed limit");
         }
-        tx.begin(args.reversePath());
+        tx.begin(args.reversePath(), args.body());
         // RFC 5321 §4.1.1.2: 250 OK
         return Reply.of(250, "2.1.0", "Ok");
     }
@@ -222,7 +223,7 @@ final class SmtpSession implements Session {
             // RFC 5321 §4.2.3: 501 syntax error in parameters
             return Reply.of(501, "5.1.3", "Bad recipient address syntax");
         }
-        Reply reply = policy.check(rcpt, tx.acceptedCount());
+        Reply reply = policy.check(rcpt, tx.acceptedCount(), clientAddress());
         if (reply.code() == 250) {
             tx.addRecipient(rcpt);
         } else {
@@ -293,7 +294,11 @@ final class SmtpSession implements Session {
             copies.add(new RecipientCopy(rcpt, header.getBytes(StandardCharsets.US_ASCII)));
         }
         try {
-            store.deliver(new Delivery(tx.reversePath(), copies, body.content(), id));
+            // RFC 5321 §4.4: one Received header without "for" is shared by relayed recipients
+            byte[] shared = ReceivedHeader.build(clientName, ip, config.hostname(), extended,
+                    queueId, null, now).getBytes(StandardCharsets.US_ASCII);
+            store.deliver(new Delivery(tx.reversePath(), copies, body.content(), id,
+                    queueId, shared, tx.bodyType()));
         } catch (MailStoreException e) {
             LOG.warning(() -> "[" + id + "] delivery failed: " + e.getMessage());
             for (Throwable suppressed : e.getSuppressed()) {
@@ -304,6 +309,11 @@ final class SmtpSession implements Session {
         }
         // RFC 5321 §4.1.1.4: 250 after the message is accepted
         return Reply.of(250, "2.0.0", "Ok: queued as " + queueId);
+    }
+
+    /** The peer address, or null when the socket has no IP address; null is never trusted. */
+    private InetAddress clientAddress() {
+        return socket.getRemoteSocketAddress() instanceof InetSocketAddress a ? a.getAddress() : null;
     }
 
     /** EHLO / HELO (RFC 5321 §4.1.1.1). The argument ends up in a header, so it must be plain. */
