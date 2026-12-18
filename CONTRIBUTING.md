@@ -11,10 +11,12 @@ Kkachi 에 관심을 가져 주셔서 고맙습니다. 이 프로젝트는 메�
 
 - Java 25 (Temurin 권장). 빌드는 Gradle wrapper 로 하므로 Gradle 을 따로 설치할 필요는 없습니다.
 - 빌드와 테스트: `./gradlew build` (Windows PowerShell 은 `gradlew.bat build`). 컴파일러 경고도 오류로 취급합니다.
-- 모듈은 4개이고 의존 방향은 `kkachi-common` ← `kkachi-store` ← `kkachi-smtp` ← `kkachi-server` 한 방향입니다.
-  `kkachi-common` 은 메일 주소와 사용자 목록 같은 공통 코드, `kkachi-store` 는 `MailStore` 와 Maildir 저장,
-  `kkachi-smtp` 는 SMTP 세션과 서버 소켓, `kkachi-server` 는 설정 · 로그를 맡고 모두를 엮는 실행 진입점입니다.
-  역방향 의존은 두지 않습니다. 런타임 외부 의존성은 없고, 테스트에만 JUnit Jupiter 와 AssertJ 를 씁니다.
+- 모듈은 5개이고 의존 방향은 `kkachi-common` ← `kkachi-store` ← `kkachi-smtp` / `kkachi-pop3` ← `kkachi-server` 한 방향입니다.
+  `kkachi-common` 은 메일 주소 · 사용자 목록 · 비밀번호 해시와 줄 읽기 · TCP 서버 뼈대 같은 공통 코드,
+  `kkachi-store` 는 `MailStore`(저장)와 `MailboxStore`(읽기), Maildir 구현,
+  `kkachi-smtp` 는 SMTP 세션, `kkachi-pop3` 는 POP3 세션, `kkachi-server` 는 설정 · 로그를 맡고 모두를 엮는 실행 진입점입니다.
+  `kkachi-smtp` 와 `kkachi-pop3` 는 서로를 모릅니다. 역방향 의존은 두지 않습니다.
+  런타임 외부 의존성은 없고, 테스트에만 JUnit Jupiter 와 AssertJ 를 씁니다.
 
 수동 확인에 쓰는 도구와 운영체제별 준비 사항입니다.
 
