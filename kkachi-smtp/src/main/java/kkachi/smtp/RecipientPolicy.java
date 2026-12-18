@@ -10,8 +10,8 @@ import kkachi.common.UserDirectory;
 import kkachi.common.net.Cidr;
 
 /**
- * Decides whether a RCPT TO recipient is accepted (spec section 8.4, rules 2-6). This is the
- * open-relay gate: a recipient outside our domains is never accepted.
+ * Decides whether a RCPT TO recipient is accepted (v0.3 spec section 7.1). This is the
+ * open-relay gate: a recipient outside our domains is accepted only from a client in {@code mynetworks}.
  */
 public final class RecipientPolicy {
 

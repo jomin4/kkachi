@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
@@ -22,7 +23,9 @@ import kkachi.common.AddressSyntaxException;
 import kkachi.common.ConfigException;
 import kkachi.common.MailAddress;
 import kkachi.common.PasswdFileUserDirectory;
+import kkachi.common.net.Cidr;
 import kkachi.pop3.Pop3Config;
+import kkachi.queue.QueueConfig;
 import kkachi.smtp.SmtpConfig;
 import kkachi.store.MaildirMailboxes;
 
@@ -43,17 +46,37 @@ public record KkachiConfig(
         Optional<Path> logFile,
         int pop3Port,
         Duration pop3Timeout,
-        char maildirInfoSeparator) {
+        char maildirInfoSeparator,
+        List<Cidr> mynetworks,
+        Path queueDirectory,
+        Duration minimalBackoffTime,
+        Duration maximalBackoffTime,
+        Duration maximalQueueLifetime,
+        Duration queueRunDelay,
+        int smtpClientPort,
+        int defaultProcessLimit,
+        int hopcountLimit) {
+
+    public KkachiConfig {
+        mydestination = List.copyOf(mydestination);
+        mynetworks = List.copyOf(mynetworks);
+    }
 
     private static final char BOM = '\uFEFF';
     private static final Set<String> KNOWN_KEYS = Set.of(
             "myhostname", "mydestination", "inet_interfaces", "smtpd_port",
             "message_size_limit", "smtpd_recipient_limit", "smtpd_timeout",
             "mail_root", "users_file", "log_file",
-            "pop3_port", "pop3_timeout", "maildir_info_separator");
+            "pop3_port", "pop3_timeout", "maildir_info_separator",
+            "mynetworks", "queue_directory", "minimal_backoff_time", "maximal_backoff_time",
+            "maximal_queue_lifetime", "queue_run_delay", "smtp_client_port", "default_process_limit",
+            "hopcount_limit");
     private static final Pattern IPV4 = Pattern.compile("(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})");
     private static final Pattern IPV6 = Pattern.compile("[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*");
     private static final Pattern TIMEOUT = Pattern.compile("(\\d+)([smh]?)");
+    /** Queue times also take days (spec 6.2), like Postfix's {@code 5d}. */
+    private static final Pattern QUEUE_TIME = Pattern.compile("(\\d+)([smhd]?)");
+    private static final String DEFAULT_MYNETWORKS = "127.0.0.1/32, ::1/128";
     private static final Duration MAX_TIMEOUT = Duration.ofHours(24);
     private static final Duration MIN_POP3_TIMEOUT = Duration.ofMinutes(10);
     private static final String SEPARATORS = ":;!";
@@ -104,6 +127,11 @@ public record KkachiConfig(
         if (pop3Port != 0 && pop3Port == smtpdPort) {
             throw error(name, "pop3_port", "must differ from smtpd_port");
         }
+        Duration minimalBackoff = queueTime(name, p, "minimal_backoff_time", "300s", Duration.ofSeconds(1));
+        Duration maximalBackoff = queueTime(name, p, "maximal_backoff_time", "4000s", Duration.ofSeconds(1));
+        if (maximalBackoff.compareTo(minimalBackoff) < 0) {
+            throw error(name, "maximal_backoff_time", "must not be less than minimal_backoff_time");
+        }
         return new KkachiConfig(
                 hostname(name, p.getProperty("myhostname", "localhost")),
                 mydestination,
@@ -118,7 +146,18 @@ public record KkachiConfig(
                 logFile.isEmpty() ? Optional.empty() : Optional.of(path(name, "log_file", logFile)),
                 pop3Port,
                 timeout(name, "pop3_timeout", p.getProperty("pop3_timeout", "10m"), MIN_POP3_TIMEOUT),
-                separator(name, p.getProperty("maildir_info_separator")));
+                separator(name, p.getProperty("maildir_info_separator")),
+                mynetworks(name, p.getProperty("mynetworks", DEFAULT_MYNETWORKS)),
+                path(name, "queue_directory", p.getProperty("queue_directory", "./data/queue")),
+                minimalBackoff,
+                maximalBackoff,
+                // Zero is allowed: try once, then bounce (same as Postfix).
+                queueTime(name, p, "maximal_queue_lifetime", "5d", Duration.ZERO),
+                queueTime(name, p, "queue_run_delay", "300s", Duration.ofSeconds(1)),
+                // RFC 5321 §4.5.4: 25 is the standard SMTP port of the receiving server.
+                (int) number(name, p, "smtp_client_port", 25, 1, 65535),
+                (int) number(name, p, "default_process_limit", 10, 1, Integer.MAX_VALUE),
+                (int) number(name, p, "hopcount_limit", 50, 1, Integer.MAX_VALUE));
     }
 
     /** Loads the users file and checks domains and postmaster against mydestination (spec 6.3). */
@@ -142,6 +181,12 @@ public record KkachiConfig(
 
     public Pop3Config toPop3Config() {
         return new Pop3Config(inetInterfaces, pop3Port, pop3Timeout, Duration.ofSeconds(2), 3);
+    }
+
+    /** Queue manager settings; the file minimums were already checked by {@link #load}. */
+    public QueueConfig toQueueConfig() {
+        return new QueueConfig(myhostname, minimalBackoffTime, maximalBackoffTime, maximalQueueLifetime,
+                queueRunDelay, defaultProcessLimit, hopcountLimit);
     }
 
     public SmtpConfig toSmtpConfig() {
@@ -231,6 +276,51 @@ public record KkachiConfig(
         if (d.compareTo(min) < 0 || d.compareTo(MAX_TIMEOUT) > 0) {
             throw error(file, key, "must be between " + (min.toMinutes() >= 1 ? min.toMinutes() + "m" : min.toSeconds() + "s")
                     + " and 24h");
+        }
+        return d;
+    }
+
+    /**
+     * Comma separated CIDR list (spec 6.2). Empty means nobody may relay. A network that covers every
+     * address would turn the server into an open relay (RFC 5321 §7.1), so it is a startup error.
+     */
+    private static List<Cidr> mynetworks(String file, String text) {
+        List<Cidr> result = new ArrayList<>();
+        for (String part : text.split(",")) {
+            String entry = part.strip();
+            if (entry.isEmpty()) {
+                continue;
+            }
+            Cidr cidr;
+            try {
+                cidr = Cidr.parse(entry);
+            } catch (IllegalArgumentException e) {
+                throw new ConfigException(file + ": mynetworks: " + e.getMessage(), e);
+            }
+            if (cidr.coversEverything()) {
+                throw error(file, "mynetworks", entry + " would make an open relay");
+            }
+            result.add(cidr);
+        }
+        return List.copyOf(result);
+    }
+
+    /** Postfix style time with s, m, h or d suffix (plain number = seconds); no upper limit. */
+    private static Duration queueTime(String file, Properties p, String key, String def, Duration min) {
+        String text = p.getProperty(key, def);
+        Matcher m = QUEUE_TIME.matcher(text);
+        if (!m.matches() || m.group(1).length() > 9) {
+            throw error(file, key, "expected seconds or a number with s/m/h/d, got \"" + text + "\"");
+        }
+        long n = Long.parseLong(m.group(1));
+        Duration d = switch (m.group(2)) {
+            case "m" -> Duration.ofMinutes(n);
+            case "h" -> Duration.ofHours(n);
+            case "d" -> Duration.ofDays(n);
+            default -> Duration.ofSeconds(n);
+        };
+        if (d.compareTo(min) < 0) {
+            throw error(file, key, "must be at least " + min.toSeconds() + "s");
         }
         return d;
     }

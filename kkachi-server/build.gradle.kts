@@ -8,9 +8,11 @@ dependencies {
     implementation(project(":kkachi-store"))
     implementation(project(":kkachi-smtp"))
     implementation(project(":kkachi-pop3"))
+    implementation(project(":kkachi-queue"))
 
     testImplementation(testFixtures(project(":kkachi-smtp")))
     testImplementation(testFixtures(project(":kkachi-pop3")))
+    testImplementation(testFixtures(project(":kkachi-queue")))
 }
 
 application {
