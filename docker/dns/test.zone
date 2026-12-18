@@ -1,0 +1,12 @@
+; Zone for the Docker two-domain test (addresses from docker/compose.yaml, network mailnet).
+$ORIGIN test.
+$TTL 60
+@         IN SOA  ns.test. hostmaster.test. 2026121901 3600 600 86400 10
+@         IN NS   ns.test.
+ns        IN A    172.30.0.2
+
+a.test.     IN MX 10 mx.a.test.
+mx.a.test.  IN A  172.30.0.10
+
+b.test.     IN MX 10 mx.b.test.
+mx.b.test.  IN A  172.30.0.11

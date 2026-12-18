@@ -5,6 +5,34 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-19
+
+### Added
+
+- 다른 도메인으로 보내기: `mynetworks` (기본 `127.0.0.1/32, ::1/128`) 에서 온 클라이언트만 다른 도메인 앞 메일을 맡길 수 있음. 그 밖은 v0.1 그대로 `554 5.7.1 Relay access denied`
+- `mynetworks` 에 `0.0.0.0/0` · `::/0` 처럼 모든 주소를 덮는 값을 쓰면 시작 오류 (오픈 릴레이 방지), 비워 두면 아무도 중계 못 함
+- 새 모듈 `kkachi-queue`: 폴더 큐 (`tmp` · `body` · `incoming` · `active` · `deferred`), 상태 변경은 봉투 파일 이름 바꾸기 한 번
+- 큐 관리자 (`qmgr`): 가상 스레드로 배달, 동시 배달 수 상한 `default_process_limit`, `queue_run_delay` 마다 `deferred/` 를 훑음
+- MX 조회 (JDK 내장 JNDI DNS, 새 의존성 없음): 우선순위 순서, MX 가 없으면 A 레코드, Null MX (RFC 7505) 는 즉시 반송
+- SMTP 클라이언트: 받는 사람별 결과, 여러 줄 응답과 확장 상태 코드 없는 응답 해석, `EHLO` 거절 시 `HELO`, `BODY=8BITMIME` 전달
+- 4xx 는 `minimal_backoff_time` (기본 300s) 부터 두 배씩 상한 `maximal_backoff_time` (기본 4000s) 까지 재시도, `maximal_queue_lifetime` (기본 5d) 을 넘기면 반송
+- 5xx · 기간 초과는 DSN 반송 메일 (RFC 3464, `multipart/report` 세 칸, `Final-Recipient` · `Status`). 봉투 보낸 사람 `<>`, 보낸 사람이 빈 메일은 반송하지 않음
+- `Received:` 헤더가 `hopcount_limit` (기본 50) 개 이상이거나 MX 가 자기 자신이면 루프로 보고 반송
+- 재시작 때 큐 정리: `active/` 에 남은 봉투는 `incoming/` 으로 되돌려 다시 배달, `tmp/` 비우기, 주인 없는 본문 지우기
+- 내 도메인과 다른 도메인이 섞인 메일은 Maildir 과 큐 양쪽 저장이 모두 끝나야 `250`. 큐 확정이 실패하면 Maildir 사본을 지우고 `451`
+- Postfix 모양의 큐 로그 (`qmgr: {id}: from=<...>`, `smtp: {id}: to=<...>, relay=..., status=...`, `bounce: ...`)
+- 설정 키 `mynetworks`, `queue_directory`, `minimal_backoff_time`, `maximal_backoff_time`, `maximal_queue_lifetime`, `queue_run_delay`, `smtp_client_port`, `default_process_limit`, `hopcount_limit`
+- Docker 두 동네 시험 (`docker/`, `./gradlew dockerTest`): 내부 전용 Docker 네트워크에서 가짜 DNS (CoreDNS, `.test` 만 답함) 로 a.test · b.test 가 서로 메일을 주고받는지 확인. `build` · `check` 에는 들어가지 않음
+- 큐 테스트 도우미 (`FakeMxResolver`, `ScriptedSmtpServer`, `RecordingTransport`) 를 `kkachi-queue` 의 testFixtures 로 제공
+- README 빠른 시작에 `mynetworks` 설명과 Docker 두 동네 수동 안내, 설정 표에 v0.3 키 추가
+- 참고 자료에 RFC 6522, RFC 3463 (반송 Status), RFC 7505, RFC 3834, RFC 6152 추가
+
+### Changed
+
+- 큐 번호 생성기 `QueueIds` 와 `MessageWriter` 를 `kkachi-common` 으로 옮김
+- 다른 도메인 큐 몫의 받는 사람이 여럿이면 `for` 없는 `Received:` 헤더를 붙임 (Postfix 와 같은 방식)
+- `SmtpServerFixture` 의 기본 `mynetworks` 는 빈 값 (v0.1 의 "다른 도메인은 554" 테스트가 그대로 통과)
+
 ## [0.2.0] - 2026-12-18
 
 ### Added

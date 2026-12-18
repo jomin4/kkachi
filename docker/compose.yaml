@@ -1,0 +1,80 @@
+# Docker two-domain test (spec 11): two Kkachi servers, a.test and b.test, send mail to each other
+# through a fake DNS. The network is internal (no route to the internet) and the DNS knows only .test.
+#
+#   ./gradlew dockerTest                                  automatic: the five checks, then clean up
+#   docker compose -f docker/compose.yaml up -d --build dns a b      manual (see README "빠른 시작")
+#
+# Needs kkachi-server/build/libs/kkachi-server.jar first (./gradlew :kkachi-server:jar).
+name: kkachi-docker-test
+
+x-kkachi: &kkachi
+  build:
+    context: ..
+    dockerfile: docker/Dockerfile
+  image: kkachi-docker-test/kkachi:dev
+  # The image runs as user kkachi; this lets it bind port 25 inside its own network namespace.
+  sysctls:
+    net.ipv4.ip_unprivileged_port_start: 0
+  dns: [172.30.0.2]
+  depends_on: [dns]
+
+services:
+  dns:
+    image: coredns/coredns:1.11.3
+    command: ["-conf", "/etc/coredns/Corefile"]
+    volumes:
+      - ./dns/Corefile:/etc/coredns/Corefile:ro
+      - ./dns/test.zone:/etc/coredns/test.zone:ro
+    networks:
+      mailnet:
+        ipv4_address: 172.30.0.2
+
+  a:
+    <<: *kkachi
+    hostname: mx.a.test
+    volumes:
+      - ./a:/etc/kkachi:ro
+      # Same fake DNS as "dns:" above, but without Docker's embedded resolver in between.
+      - ./dns/resolv.conf:/etc/resolv.conf:ro
+      - a-data:/data
+    networks:
+      mailnet:
+        ipv4_address: 172.30.0.10
+
+  b:
+    <<: *kkachi
+    hostname: mx.b.test
+    volumes:
+      - ./b:/etc/kkachi:ro
+      - ./dns/resolv.conf:/etc/resolv.conf:ro
+      - b-data:/data
+    networks:
+      mailnet:
+        ipv4_address: 172.30.0.11
+
+  # Sends and checks mail from inside the network (an internal network cannot publish ports).
+  # JDK image: running a single source file (java Scenario.java) needs the jdk.compiler module.
+  tester:
+    image: eclipse-temurin:25-jdk
+    profiles: [tools]
+    working_dir: /tester
+    volumes:
+      - ./tester:/tester:ro
+      - ./dns/resolv.conf:/etc/resolv.conf:ro
+    dns: [172.30.0.2]
+    networks:
+      - mailnet
+
+networks:
+  mailnet:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+          # Containers without a fixed address (tester) get one from the upper half, so they never take
+          # the address of a or b while one of them is stopped.
+          ip_range: 172.30.0.128/25
+
+volumes:
+  a-data:
+  b-data:
