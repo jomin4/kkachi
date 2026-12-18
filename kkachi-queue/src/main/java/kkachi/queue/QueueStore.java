@@ -87,7 +87,7 @@ public final class QueueStore {
         }
         for (String id : active) {
             if (!VALID_ID.matcher(id).matches()) {
-                LOG.warning("skipping active envelope with invalid file name");
+                LOG.warning(": skipping active envelope with invalid file name");
                 continue;
             }
             move(id, QueueFolder.ACTIVE, QueueFolder.INCOMING);
@@ -105,7 +105,7 @@ public final class QueueStore {
             }
         }
         if (recovered + tmpRemoved + orphans > 0) {
-            LOG.info("recovery: " + recovered + " requeued, " + tmpRemoved + " tmp files and "
+            LOG.fine(": recovery: " + recovered + " requeued, " + tmpRemoved + " tmp files and "
                     + orphans + " orphan bodies removed");
         }
         return new RecoveryReport(recovered, tmpRemoved, orphans);
@@ -201,18 +201,18 @@ public final class QueueStore {
                 String name = p.getFileName().toString();
                 String id = name.substring(0, name.length() - ENV.length());
                 if (!VALID_ID.matcher(id).matches()) {
-                    LOG.warning("skipping envelope with invalid file name in " + folder.dirName());
+                    LOG.warning(": skipping envelope with invalid file name in " + folder.dirName());
                     continue;
                 }
                 try {
                     Envelope e = EnvelopeCodec.read(Files.readAllBytes(p));
                     if (!e.queueId().equals(id)) {
-                        LOG.warning("skipping envelope " + id + ": id does not match file name");
+                        LOG.warning(": skipping envelope " + id + ": id does not match file name");
                         continue;
                     }
                     result.add(e);
                 } catch (EnvelopeFormatException | IOException e) {
-                    LOG.warning("skipping unreadable envelope " + id + " in " + folder.dirName() + ": "
+                    LOG.warning(": skipping unreadable envelope " + id + " in " + folder.dirName() + ": "
                             + e.getMessage());
                 }
             }
@@ -275,7 +275,7 @@ public final class QueueStore {
         try {
             Files.deleteIfExists(file);
         } catch (IOException | RuntimeException e) {
-            LOG.warning("could not delete " + file.getFileName() + ": " + e.getMessage());
+            LOG.warning(": could not delete " + file.getFileName() + ": " + e.getMessage());
         }
     }
 }

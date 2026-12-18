@@ -143,7 +143,7 @@ public final class QueueManager implements AutoCloseable {
                     }
                 }
             } catch (IOException | RuntimeException e) {
-                QMGR.log(Level.WARNING, "queue scan failed: " + e.getMessage(), e);
+                QMGR.log(Level.WARNING, ": queue scan failed: " + e.getMessage(), e);
             }
             try {
                 awaitSignal(wait);
@@ -201,7 +201,7 @@ public final class QueueManager implements AutoCloseable {
             try {
                 store.move(id, c.folder(), QueueFolder.ACTIVE);
             } catch (IOException e) {
-                QMGR.fine(id + ": could not move to active: " + e.getMessage());
+                QMGR.fine(": " + id + ": could not move to active: " + e.getMessage());
                 inFlight.remove(id);
                 permits.release();
                 continue;
@@ -220,14 +220,14 @@ public final class QueueManager implements AutoCloseable {
         try {
             deliver(env);
         } catch (InterruptedException e) {
-            QMGR.info(id + ": delivery interrupted, left in active queue");
+            QMGR.info(": " + id + ": delivery interrupted, left in active queue");
         } catch (IOException | RuntimeException e) {
             if (closed) {
                 // close() interrupted file I/O (ClosedByInterruptException); the envelope stays in active/.
-                QMGR.info(id + ": delivery interrupted, left in active queue");
+                QMGR.info(": " + id + ": delivery interrupted, left in active queue");
                 return;
             }
-            QMGR.log(Level.SEVERE, id + ": delivery failed, left in active queue until restart: " + e.getMessage(), e);
+            QMGR.log(Level.SEVERE, ": " + id + ": delivery failed, left in active queue until restart: " + e.getMessage(), e);
         } finally {
             workers.remove(id);
             inFlight.remove(id);
@@ -241,7 +241,7 @@ public final class QueueManager implements AutoCloseable {
     private void deliver(Envelope env) throws IOException, InterruptedException {
         String id = env.queueId();
         List<RecipientState> todo = env.unfinished();
-        QMGR.info(id + ": from=<" + env.sender() + ">, size=" + env.size() + ", nrcpt=" + todo.size()
+        QMGR.info(": " + id + ": from=<" + env.sender() + ">, size=" + env.size() + ", nrcpt=" + todo.size()
                 + " (queue active)");
         byte[] message = store.readBody(id);
 
@@ -288,7 +288,7 @@ public final class QueueManager implements AutoCloseable {
                 case BOUNCED -> Status.BOUNCED;
             };
             int tries = r.attempts() + 1;
-            SMTP.info(id + ": to=<" + r.address() + ">, relay=" + res.relay() + ", delay=" + delay + ", tries="
+            SMTP.info(": " + id + ": to=<" + r.address() + ">, relay=" + res.relay() + ", delay=" + delay + ", tries="
                     + tries + ", status=" + status.name().toLowerCase(Locale.ROOT) + " (" + res.reply() + ")");
             if (status == Status.BOUNCED) {
                 toBounce.add(res);
@@ -316,7 +316,7 @@ public final class QueueManager implements AutoCloseable {
         if (!toBounce.isEmpty()) {
             if (!sendBounce(env, message, toBounce)) {
                 if (expired) {
-                    QMGR.severe(id + ": bounce could not be stored, message dropped");
+                    QMGR.severe(": " + id + ": bounce could not be stored, message dropped");
                     remove(id);
                     return;
                 }
@@ -355,7 +355,7 @@ public final class QueueManager implements AutoCloseable {
 
     private void remove(String id) throws IOException {
         store.delete(id, QueueFolder.ACTIVE);
-        QMGR.info(id + ": removed");
+        QMGR.info(": " + id + ": removed");
     }
 
     /**
@@ -369,14 +369,14 @@ public final class QueueManager implements AutoCloseable {
         String id = env.queueId();
         if (env.sender().isEmpty()) {
             // RFC 5321 §4.5.5: never send a bounce for a message with a null reverse-path.
-            QMGR.warning(id + ": from=<>, bounce not sent for null sender");
+            QMGR.warning(": " + id + ": from=<>, bounce not sent for null sender");
             return true;
         }
         MailAddress sender;
         try {
             sender = MailAddress.parse(env.sender());
         } catch (AddressSyntaxException e) {
-            QMGR.warning(id + ": bounce not sent, bad sender address: " + e.getMessage());
+            QMGR.warning(": " + id + ": bounce not sent, bad sender address: " + e.getMessage());
             return true;
         }
         byte[] report = dsn.build(env, message, failed);
@@ -387,10 +387,10 @@ public final class QueueManager implements AutoCloseable {
                     bounceId, NO_BYTES, BodyType.SEVEN_BIT));
         } catch (MailStoreException e) {
             checkOpen(); // an interrupted write (ClosedByInterruptException) is not a storage failure
-            QMGR.warning(id + ": bounce could not be stored: " + e.getMessage());
+            QMGR.warning(": " + id + ": bounce could not be stored: " + e.getMessage());
             return false;
         }
-        BOUNCE.info(id + ": sender non-delivery notification: " + bounceId);
+        BOUNCE.info(": " + id + ": sender non-delivery notification: " + bounceId);
         return true;
     }
 

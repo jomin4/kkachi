@@ -308,7 +308,7 @@ public final class SmtpTransport implements Transport {
         }
 
         private SmtpReply command(String line) throws IOException {
-            LOG.log(Level.FINE, "> {0}", line);
+            LOG.log(Level.FINE, ": > {0}", line);
             out.write((line + "\r\n").getBytes(StandardCharsets.US_ASCII));
             out.flush();
             SmtpReply reply = SmtpReply.read(in);
@@ -317,7 +317,7 @@ public final class SmtpTransport implements Transport {
         }
 
         private void log(String arrow, SmtpReply reply) {
-            LOG.log(Level.FINE, "{0} {1}", new Object[] {arrow, reply.firstLine()});
+            LOG.log(Level.FINE, ": {0} {1}", new Object[] {arrow, reply.firstLine()});
         }
 
         private RecipientResult resultFor(int i, SmtpReply reply) {

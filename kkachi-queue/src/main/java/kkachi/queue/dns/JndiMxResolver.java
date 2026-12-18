@@ -64,7 +64,7 @@ public final class JndiMxResolver implements MxResolver {
                 }
                 preference = Integer.parseInt(parts[0]);
             } catch (NumberFormatException e) {
-                LOG.fine("skipping malformed MX record for " + name);
+                LOG.fine(": skipping malformed MX record for " + name);
                 continue;
             }
             valid++;

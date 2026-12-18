@@ -101,13 +101,31 @@ class TwoDomainRelayTest {
 
     @Test
     void unknownUserBouncesToSender() throws IOException {
+        // Spec 10: capture queue log lines and render them exactly as the server's log does.
+        MaillogFormatter formatter = new MaillogFormatter();
+        List<String> lines = new CopyOnWriteArrayList<>();
+        Handler capture = new Handler() {
+            @Override
+            public void publish(LogRecord r) {
+                lines.add(formatter.format(r));
+            }
+
+            @Override
+            public void flush() {}
+
+            @Override
+            public void close() {}
+        };
+        List<Logger> loggers = List.of(Logger.getLogger("qmgr"), Logger.getLogger("smtp"), Logger.getLogger("bounce"));
+        loggers.forEach(l -> l.addHandler(capture));
         FakeMxResolver aDns = new FakeMxResolver();
         FakeMxResolver bDns = new FakeMxResolver();
+        String id;
         try (Kkachi b = Kkachi.start(bConfig(), bDns); Kkachi a = Kkachi.start(aConfig(), aDns)) {
             aDns.route("b.test", b.smtpPort());
             bDns.route("a.test", a.smtpPort());
 
-            send(a.smtpPort(), "alice@a.test", "nobody@b.test", MESSAGE);
+            id = send(a.smtpPort(), "alice@a.test", "nobody@b.test", MESSAGE);
 
             await("the bounce in alice's mailbox", () -> files(aliceInbox()).size() == 1);
             String dsn = Files.readString(files(aliceInbox()).get(0), StandardCharsets.ISO_8859_1);
@@ -115,7 +133,17 @@ class TwoDomainRelayTest {
                     .contains("Final-Recipient: rfc822; nobody@b.test")
                     .contains("Status: 5.1.1");
             await("a's queue to empty", () -> queueEmpty(aDir().resolve("queue")));
+            await("the removed line", () -> lines.stream().anyMatch(l -> l.contains(" qmgr: " + id + ": removed")));
+        } finally {
+            loggers.forEach(l -> l.removeHandler(capture));
         }
+        assertThat(lines).anyMatch(l -> l.contains(" INFO  qmgr: " + id + ": from=<alice@a.test>, size="));
+        assertThat(lines).anyMatch(l -> l.contains(" INFO  smtp: " + id + ": to=<nobody@b.test>, relay=")
+                && l.contains("status=bounced"));
+        assertThat(lines).anyMatch(l -> l.contains(" INFO  bounce: " + id + ": sender non-delivery notification: "));
+        assertThat(lines).anyMatch(l -> l.contains(" INFO  qmgr: recovered=0 tmp_removed=0 orphans_removed=0"));
+        // No line glues the logger name to the text (qmgr6B24...).
+        assertThat(lines).allMatch(l -> l.matches("(?s)\\S+ \\S+\\s+(qmgr|smtp|bounce): .*"));
     }
 
     @Test
