@@ -2,6 +2,7 @@ package kkachi.server;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.net.InetAddress;
@@ -10,9 +11,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import kkachi.common.ConfigException;
+import kkachi.pop3.Pop3Config;
 import kkachi.smtp.SmtpConfig;
+import kkachi.store.MaildirMailboxes;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -236,9 +240,71 @@ class KkachiConfigTest {
         // Relative paths belong to the working directory; point users at the repo root here.
         KkachiConfig atRoot = new KkachiConfig(c.myhostname(), c.mydestination(),
                 c.inetInterfaces(), c.smtpdPort(), c.messageSizeLimit(), c.smtpdRecipientLimit(),
-                c.smtpdTimeout(), c.mailRoot(), root.resolve(c.usersFile()), c.logFile());
+                c.smtpdTimeout(), c.mailRoot(), root.resolve(c.usersFile()), c.logFile(),
+                c.pop3Port(), c.pop3Timeout(), c.maildirInfoSeparator());
 
         assertThat(c.mydestination()).isEqualTo(List.of("kkachi.test"));
         assertThat(atRoot.loadUsers().users()).hasSize(3);
+    }
+
+    private static final String BASE = "mydestination = kkachi.test\n";
+
+    @Test
+    void pop3Defaults(@TempDir Path d) throws IOException {
+        KkachiConfig c = load(d, BASE);
+
+        assertThat(c.pop3Port()).isEqualTo(1110);
+        assertThat(c.pop3Timeout()).isEqualTo(Duration.ofMinutes(10));
+        assertThat(c.maildirInfoSeparator()).isEqualTo(MaildirMailboxes.defaultInfoSeparator());
+        Pop3Config p = c.toPop3Config();
+        assertThat(p.port()).isEqualTo(1110);
+        assertThat(p.timeout()).isEqualTo(Duration.ofMinutes(10));
+        assertThat(p.authFailureDelay()).isEqualTo(Duration.ofSeconds(2));
+        assertThat(p.maxAuthFailures()).isEqualTo(3);
+    }
+
+    @Test
+    void pop3TimeoutAcceptsMinutes(@TempDir Path d) throws IOException {
+        assertThat(load(d, BASE + "pop3_timeout = 15m\n").pop3Timeout()).isEqualTo(Duration.ofMinutes(15));
+    }
+
+    @Test
+    void rejectsBadPop3Timeout(@TempDir Path d) {
+        for (String bad : List.of("599", "25h")) {
+            assertThatThrownBy(() -> load(d, BASE + "pop3_timeout = " + bad + "\n"))
+                    .isInstanceOf(ConfigException.class)
+                    .hasMessageContaining("pop3_timeout");
+        }
+    }
+
+    @Test
+    void rejectsBadSeparator(@TempDir Path d) {
+        for (String bad : List.of("|", "::")) {
+            assertThatThrownBy(() -> load(d, BASE + "maildir_info_separator = " + bad + "\n"))
+                    .isInstanceOf(ConfigException.class)
+                    .hasMessageContaining("maildir_info_separator");
+        }
+    }
+
+    @Test
+    void acceptsBangSeparator(@TempDir Path d) throws IOException {
+        assertThat(load(d, BASE + "maildir_info_separator = !\n").maildirInfoSeparator()).isEqualTo('!');
+    }
+
+    @Test
+    void colonSeparatorRejectedOnWindows(@TempDir Path d) {
+        assumeTrue(System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows"));
+        assertThatThrownBy(() -> load(d, BASE + "maildir_info_separator = :\n"))
+                .isInstanceOf(ConfigException.class)
+                .hasMessageContaining("maildir_info_separator");
+    }
+
+    @Test
+    void rejectsBadPop3Port(@TempDir Path d) {
+        for (String bad : List.of("2525", "70000")) {
+            assertThatThrownBy(() -> load(d, BASE + "pop3_port = " + bad + "\n"))
+                    .isInstanceOf(ConfigException.class)
+                    .hasMessageContaining("pop3_port");
+        }
     }
 }
