@@ -19,26 +19,31 @@ import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import kkachi.common.MailAddress;
+import kkachi.common.net.CommandLineReader;
+import kkachi.common.net.LineTooLongException;
+import kkachi.common.net.Session;
 import kkachi.store.Delivery;
 import kkachi.store.MailStore;
 import kkachi.store.MailStoreException;
 import kkachi.store.RecipientCopy;
 
 /** One SMTP conversation over one socket (spec sections 8.1 to 8.3). */
-final class SmtpSession implements Runnable {
+final class SmtpSession implements Session {
 
     private static final Logger LOG = Logger.getLogger("smtpd");
     /** How long {@link #shutdown()} waits for a reply or delivery in progress to finish. */
     private static final long LOCK_WAIT_MILLIS = 1000;
     /** How long the 421 write in {@link #shutdown()} may block before the socket is closed. */
     private static final long SHUTDOWN_WRITE_MILLIS = 1000;
+    /** RFC 5321 §4.5.3.1.4: command line is at most 512 octets including CRLF. */
+    private static final int MAX_COMMAND_LINE = 512;
 
     private final Socket socket;
     private final String id;
     private final SmtpConfig config;
     private final RecipientPolicy policy;
     private final MailStore store;
-    private final Consumer<SmtpSession> onFinished;
+    private final Consumer<Session> onFinished;
     private final String peer;
     private final ReentrantLock writeLock = new ReentrantLock();
     private volatile boolean closed;
@@ -53,7 +58,7 @@ final class SmtpSession implements Runnable {
     private CommandLineReader reader;
 
     SmtpSession(Socket socket, String id, SmtpConfig config, RecipientPolicy policy,
-            MailStore store, Consumer<SmtpSession> onFinished) {
+            MailStore store, Consumer<Session> onFinished) {
         this.socket = socket;
         this.id = id;
         this.config = config;
@@ -63,7 +68,8 @@ final class SmtpSession implements Runnable {
         this.peer = describePeer(socket);
     }
 
-    String id() {
+    @Override
+    public String id() {
         return id;
     }
 
@@ -72,7 +78,8 @@ final class SmtpSession implements Runnable {
         LOG.info(() -> "[" + id + "] connect from " + peer);
         try {
             socket.setSoTimeout((int) config.timeout().toMillis());
-            reader = new CommandLineReader(new BufferedInputStream(socket.getInputStream()));
+            reader = new CommandLineReader(
+                    new BufferedInputStream(socket.getInputStream()), MAX_COMMAND_LINE);
             // RFC 5321 §4.2, §3.1: 220 greeting on connect
             send(Reply.of(220, null, config.hostname() + " ESMTP Kkachi"));
             converse(reader);
@@ -90,7 +97,8 @@ final class SmtpSession implements Runnable {
      * Waits until {@link #run()} has ended or {@code deadlineNanos} (a {@link System#nanoTime()}
      * value) has passed.
      */
-    void awaitFinished(long deadlineNanos) throws InterruptedException {
+    @Override
+    public void awaitFinished(long deadlineNanos) throws InterruptedException {
         finished.await(deadlineNanos - System.nanoTime(), TimeUnit.NANOSECONDS);
     }
 
@@ -357,7 +365,8 @@ final class SmtpSession implements Runnable {
      * so wait only briefly and then just close the socket; that unblocks the writer with an
      * IOException. A delivery in progress is file I/O only and still completes.
      */
-    void shutdown() {
+    @Override
+    public void shutdown() {
         boolean locked = false;
         try {
             locked = writeLock.tryLock(LOCK_WAIT_MILLIS, TimeUnit.MILLISECONDS);

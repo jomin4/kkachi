@@ -1,6 +1,6 @@
-package kkachi.smtp;
+package kkachi.common.net;
 
-/** A command line exceeded the 512-byte limit (RFC 5321 §4.5.3.1.4). */
+/** A command line exceeded the protocol's maximum line length. */
 public class LineTooLongException extends Exception {
 
     private static final long serialVersionUID = 1L;

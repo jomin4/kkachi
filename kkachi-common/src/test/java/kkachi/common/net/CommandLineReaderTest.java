@@ -1,4 +1,4 @@
-package kkachi.smtp;
+package kkachi.common.net;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 class CommandLineReaderTest {
 
     private static CommandLineReader reader(String s) {
-        return new CommandLineReader(new ByteArrayInputStream(s.getBytes(StandardCharsets.US_ASCII)));
+        return new CommandLineReader(new ByteArrayInputStream(s.getBytes(StandardCharsets.US_ASCII)), 512);
     }
 
     @Test
@@ -57,5 +57,16 @@ class CommandLineReaderTest {
     @Test
     void eofReturnsEmptyOnEmptyStream() throws IOException, LineTooLongException {
         assertThat(reader("").readLine()).isEmpty();
+    }
+
+    @Test
+    void maxLineIsConfigurable() throws Exception {
+        byte[] ok = ("A".repeat(253) + "\r\n").getBytes(StandardCharsets.US_ASCII); // 255 bytes with CRLF
+        assertThat(new CommandLineReader(new ByteArrayInputStream(ok), 255).readLine())
+                .contains("A".repeat(253));
+        byte[] tooLong = ("A".repeat(254) + "\r\nNOOP\r\n").getBytes(StandardCharsets.US_ASCII); // 256 bytes
+        CommandLineReader r = new CommandLineReader(new ByteArrayInputStream(tooLong), 255);
+        assertThatThrownBy(r::readLine).isInstanceOf(LineTooLongException.class);
+        assertThat(r.readLine()).contains("NOOP");
     }
 }

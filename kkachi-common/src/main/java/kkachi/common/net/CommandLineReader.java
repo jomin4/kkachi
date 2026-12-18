@@ -1,4 +1,4 @@
-package kkachi.smtp;
+package kkachi.common.net;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -7,21 +7,24 @@ import java.nio.charset.StandardCharsets;
 import java.util.Optional;
 
 /**
- * Reads SMTP command lines byte by byte, without any buffering of its own, so that bytes after
- * the line (such as a pipelined DATA body) stay available on the same stream.
+ * Reads command lines byte by byte, without any buffering of its own, so that bytes after
+ * the line (such as a pipelined message body) stay available on the same stream.
  */
 public final class CommandLineReader {
 
-    /** RFC 5321 §4.5.3.1.4: command line is at most 512 octets including CRLF. */
-    private static final int MAX_LINE = 512;
-
     private final InputStream in;
+    private final int maxLine;
 
-    public CommandLineReader(InputStream in) {
+    /**
+     * @param in the stream to read from
+     * @param maxLine the longest accepted line in bytes, including its line terminator
+     */
+    public CommandLineReader(InputStream in, int maxLine) {
         this.in = in;
+        this.maxLine = maxLine;
     }
 
-    /** The underlying stream, to hand over to {@link DataReader}. */
+    /** The underlying stream, for reading whatever follows the command line. */
     public InputStream getStream() {
         return in;
     }
@@ -30,7 +33,7 @@ public final class CommandLineReader {
      * Reads one line without its terminator (CRLF, or a bare LF for hand-typed sessions).
      *
      * @return the line, or empty at EOF (also when EOF cuts a line short)
-     * @throws LineTooLongException the line was over 512 bytes; the rest of it has been discarded
+     * @throws LineTooLongException the line was over {@code maxLine} bytes; the rest of it has been discarded
      */
     public Optional<String> readLine() throws IOException, LineTooLongException {
         ByteArrayOutputStream buf = new ByteArrayOutputStream();
@@ -48,13 +51,13 @@ public final class CommandLineReader {
             if (b == '\n') {
                 break;
             }
-            if (count > MAX_LINE) {
+            if (count > maxLine) {
                 tooLong = true;
             } else {
                 buf.write(b);
             }
         }
-        if (tooLong || count > MAX_LINE) {
+        if (tooLong || count > maxLine) {
             throw new LineTooLongException();
         }
         byte[] bytes = buf.toByteArray();
