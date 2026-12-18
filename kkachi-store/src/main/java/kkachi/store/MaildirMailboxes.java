@@ -8,6 +8,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -96,6 +97,7 @@ public final class MaildirMailboxes implements MailboxStore {
         files.addAll(listFiles(newDir));
         files.sort(Comparator.comparing(p -> p.getFileName().toString(), MaildirFileNames.deliveryOrder()));
         List<MailboxMessage> result = new ArrayList<>();
+        Set<String> used = new HashSet<>();
         for (Path p : files) {
             String base = MaildirFileNames.baseName(p.getFileName().toString(), sep);
             // spec 7.2: size from ",S=" in the name, else the real file size
@@ -103,7 +105,10 @@ public final class MaildirMailboxes implements MailboxStore {
             if (size < 0) {
                 size = Files.size(p);
             }
-            result.add(new MailboxMessage(MaildirFileNames.uidl(base), size, p));
+            // RFC 1939 §7: UIDLs must be unique; later duplicates are derived from folder + full file name
+            String folder = p.getParent().getFileName().toString();
+            String uidl = MaildirFileNames.uniqueUidl(base, folder, p.getFileName().toString(), used);
+            result.add(new MailboxMessage(uidl, size, p));
         }
         return List.copyOf(result);
     }

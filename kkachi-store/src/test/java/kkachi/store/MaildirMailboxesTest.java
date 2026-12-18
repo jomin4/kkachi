@@ -191,4 +191,33 @@ class MaildirMailboxesTest {
             assertThat(mb.messages().get(0).uidl()).isEqualTo("handmade");
         }
     }
+
+    private static String sha40(String text) throws Exception {
+        byte[] d = java.security.MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
+        return java.util.HexFormat.of().formatHex(d).substring(0, 40);
+    }
+
+    @Test
+    void newAndCurCopiesGetDistinctUidls() throws Exception {
+        put("new", "1.M1P1Q1.h,S=3", "new");
+        put("cur", "1.M1P1Q1.h,S=3;2,", "cur");
+        try (Mailbox mb = new MaildirMailboxes(root, ';').open(ALICE)) {
+            assertThat(mb.messages()).hasSize(2);
+            assertThat(mb.messages().get(0).uidl()).isEqualTo("1.M1P1Q1.h,S=3");
+            assertThat(mb.messages().get(1).uidl()).isEqualTo(sha40("cur/1.M1P1Q1.h,S=3;2,"));
+            assertThat(mb.messages()).extracting(MailboxMessage::uidl).doesNotHaveDuplicates();
+        }
+    }
+
+    @Test
+    void curCopiesWithDifferentFlagsGetDistinctUidls() throws Exception {
+        put("cur", "1.M1P1Q1.h,S=3;2,", "a");
+        put("cur", "1.M1P1Q1.h,S=3;2,S", "b");
+        try (Mailbox mb = new MaildirMailboxes(root, ';').open(ALICE)) {
+            assertThat(mb.messages()).hasSize(2);
+            assertThat(mb.messages().get(0).uidl()).isEqualTo("1.M1P1Q1.h,S=3");
+            assertThat(mb.messages().get(1).uidl()).isEqualTo(sha40("cur/1.M1P1Q1.h,S=3;2,S"));
+            assertThat(mb.messages()).extracting(MailboxMessage::uidl).doesNotHaveDuplicates();
+        }
+    }
 }

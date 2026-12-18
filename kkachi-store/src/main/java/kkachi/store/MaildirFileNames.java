@@ -6,6 +6,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -34,8 +35,26 @@ final class MaildirFileNames {
         if (isValidUidl(base)) {
             return base;
         }
+        return hash(base);
+    }
+
+    /**
+     * RFC 1939 §7: a UIDL unique within {@code used} (which is updated). The first message keeps
+     * {@link #uidl(String)}; a duplicate gets a 40-hex SHA-256 prefix of "folder/fileName", and if
+     * that is taken too, of the same text with "#2", "#3", ... appended (deterministic).
+     */
+    static String uniqueUidl(String base, String folder, String fileName, Set<String> used) {
+        String candidate = uidl(base);
+        for (int n = 2; !used.add(candidate); n++) {
+            String text = folder + "/" + fileName + (n > 2 ? "#" + (n - 1) : "");
+            candidate = hash(text);
+        }
+        return candidate;
+    }
+
+    private static String hash(String text) {
         try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(base.getBytes(StandardCharsets.UTF_8));
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(digest).substring(0, HASHED_UIDL_LENGTH);
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 is required by every JRE", e);
