@@ -48,6 +48,9 @@ public final class DockerTest {
         boolean ok = false;
         List<String> results = new ArrayList<>();
         try {
+            // The tester image is in the inactive "tools" profile, so "up" does not pull it; pull it here with
+            // the long timeout instead of inside the first (shorter) tester run.
+            require(compose(UP_TIMEOUT, "--profile", "tools", "pull", "tester") == 0, "pulling the tester image failed");
             require(compose(UP_TIMEOUT, "up", "-d", "--build", "dns", "a", "b") == 0, "docker compose up failed");
             boolean all = true;
             all &= check(results, "1. alice@a.test -> bob@b.test arrives in b's Maildir", DockerTest::aliceToBob);
@@ -68,7 +71,8 @@ public final class DockerTest {
                 System.out.println("==== logs of a and b ====");
                 compose(STEP_TIMEOUT, "logs", "--no-color", "a", "b");
             }
-            compose(STEP_TIMEOUT, "down", "-v");
+            // --profile tools and --remove-orphans also remove a tester container left by a killed "run --rm".
+            compose(STEP_TIMEOUT, "--profile", "tools", "down", "-v", "--remove-orphans");
         }
         System.out.println(ok ? "dockerTest: all checks passed" : "dockerTest: FAILED");
         System.exit(ok ? 0 : 1);

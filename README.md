@@ -15,7 +15,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/language-Java-151515" alt="Java">
   <img src="https://img.shields.io/badge/license-MIT-151515" alt="MIT License">
-  <img src="https://img.shields.io/badge/status-v0.3%20released-2f6db5" alt="status">
+  <img src="https://img.shields.io/badge/status-v0.2%20released-2f6db5" alt="status">
   <img src="https://img.shields.io/badge/purpose-learning-767676" alt="learning project">
 </p>
 
@@ -49,7 +49,8 @@ Kkachi 는 그 구성도의 박스를 **하나씩 직접 코드로 만들어 보
 
 - [x] **v0.1** SMTP 수신 + Maildir 저장 — `swaks` 로 보낸 메일이 파일로 저장된다
 - [x] **v0.2** POP3 — Thunderbird 로 접속해 메일을 받아 본다
-- [x] **v0.3** 큐 + MX 조회 + 외부 전달 — Kkachi 두 대가 서로 메일을 주고받는다
+- [ ] **v0.3** 큐 + MX 조회 + 외부 전달 — Kkachi 두 대가 서로 메일을 주고받는다
+  (`./gradlew dockerTest` 작성 완료. 같은 JVM 안의 두 동네 테스트는 통과, Docker 실제 실행 확인은 아직)
 - [ ] **v0.4** 제출 포트 + 인증 + TLS — 메일 앱에서 로그인해 보내기까지 한 바퀴
 
 자세한 완료 기준은 [프로젝트 브리프](docs/PROJECT_BRIEF.md) 에 있습니다.
