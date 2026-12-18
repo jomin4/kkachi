@@ -63,7 +63,7 @@ public final class Main {
 
     /**
      * Prints a PBKDF2 password hash for the users file (spec 6.4).
-     * Returns the process exit code: 0 on success, 1 for an empty or mismatching password.
+     * Returns the process exit code: 0 on success, 1 for an empty, mismatching or non-ASCII password.
      */
     static int pw(Console console, InputStream in, PrintStream out, PrintStream err) {
         char[] password;
@@ -80,6 +80,13 @@ public final class Main {
         if (password == null || password.length == 0) {
             err.println("empty password");
             return 1;
+        }
+        // The POP3/SMTP command reader decodes US-ASCII, so other characters could never log in.
+        for (char c : password) {
+            if (c < 0x20 || c > 0x7E) {
+                err.println("password must be printable ASCII (0x20-0x7E)");
+                return 1;
+            }
         }
         out.println(PasswordHash.create(password));
         return 0;

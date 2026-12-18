@@ -36,6 +36,15 @@ class PwCommandTest {
     }
 
     @Test
+    void nonAsciiPasswordIsRejected() {
+        int code = run("pässword\n");
+
+        assertThat(code).isEqualTo(1);
+        assertThat(outBytes.toString(StandardCharsets.UTF_8)).isEmpty();
+        assertThat(errBytes.toString(StandardCharsets.UTF_8)).contains("printable ASCII");
+    }
+
+    @Test
     void emptyStdinFails() {
         int code = run("");
 
