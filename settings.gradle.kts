@@ -1,3 +1,3 @@
 rootProject.name = "kkachi"
 
-include("kkachi-common", "kkachi-store", "kkachi-smtp", "kkachi-server")
+include("kkachi-common", "kkachi-store", "kkachi-smtp", "kkachi-pop3", "kkachi-server")
