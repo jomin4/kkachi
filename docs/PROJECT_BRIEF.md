@@ -53,7 +53,7 @@ Postfix + Dovecot 의 핵심 구조를 Java 로 다시 만든, 학습용 미니 
 - [x] `UIDL`, `CAPA` 를 처리한다. (v0.2 설계에서 추가)
 - [x] `DELE` 한 메일은 `QUIT` 이후에만 실제로 삭제된다.
 - [x] 응답은 `+OK` / `-ERR` 형식을 지킨다.
-- [ ] 확인 방법: Thunderbird 로 POP3 계정을 연결해서 v0.1 로 받은 메일을 내려받는다.
+- [x] 확인 방법: Thunderbird 로 POP3 계정을 연결해서 v0.1 로 받은 메일을 내려받는다. (2026-12-18, Thunderbird 162 로 확인)
 
 ### v0.3 — 큐 + 외부 전달
 
