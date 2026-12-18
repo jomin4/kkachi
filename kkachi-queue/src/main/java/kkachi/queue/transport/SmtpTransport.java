@@ -99,19 +99,17 @@ public final class SmtpTransport implements Transport {
                 last = new Attempt.Failed(NONE, "connect to " + relay + ": " + e.getMessage(), "4.4.1", "");
                 continue;
             }
-            Attempt attempt;
             try {
-                attempt = new Session(socket, request, host, relay).run();
+                return new Session(socket, request, host, relay).run();
             } catch (IOException e) {
                 // Opening the socket streams failed before any command was sent: try the next address.
-                closeQuietly(socket);
                 last = new Attempt.Failed(NONE, "connect to " + relay + ": " + e.getMessage(), "4.4.1", "");
-                continue;
+            } finally {
+                // Quiet close on every path (including interrupt): a failing close() must not turn a
+                // finished conversation (whose recipients may already be SENT) into a failure that
+                // would deliver again via the next host.
+                closeQuietly(socket);
             }
-            // Closed outside the try: a failing close() must not turn a finished conversation (whose
-            // recipients may already be SENT) into a failure that would deliver again via the next host.
-            closeQuietly(socket);
-            return attempt;
         }
         return last;
     }
