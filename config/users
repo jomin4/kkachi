@@ -1,5 +1,6 @@
-# address:password   (비밀번호 칸은 v0.2 까지 비워 둡니다)
-# 한 줄에 한 사용자. mydestination 의 도메인마다 postmaster 가 꼭 있어야 합니다.
-alice@kkachi.test:
-bob@kkachi.test:
+# address:password
+# password: {PBKDF2-SHA256}... made by "java -jar kkachi-server.jar pw"
+# empty password: the user receives mail but cannot log in to POP3
+alice@kkachi.test:{PBKDF2-SHA256}600000$eBrhixbyrnloynhyg1PnXw$j6EuD4KkFpX5xgCkhL5rfA0YHpdgc4/mDHUV8lrxr20
+bob@kkachi.test:{PBKDF2-SHA256}600000$ix5EImez9KlmorOdMhtlUQ$2Wd2CzcNYjAnx5CoNtShxB/jQR3b3OmtpbPfTz/+R9Q
 postmaster@kkachi.test:

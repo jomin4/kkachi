@@ -48,11 +48,12 @@ Postfix + Dovecot 의 핵심 구조를 Java 로 다시 만든, 학습용 미니 
 
 실제 서버 대응: Dovecot (POP3)
 
-- [ ] AUTHORIZATION → TRANSACTION → UPDATE 상태 전이를 따른다.
-- [ ] `USER`, `PASS`, `STAT`, `LIST`, `RETR`, `DELE`, `RSET`, `NOOP`, `QUIT` 를 처리한다.
-- [ ] `DELE` 한 메일은 `QUIT` 이후에만 실제로 삭제된다.
-- [ ] 응답은 `+OK` / `-ERR` 형식을 지킨다.
-- [ ] 확인 방법: Thunderbird 로 POP3 계정을 연결해서 v0.1 로 받은 메일을 내려받는다.
+- [x] AUTHORIZATION → TRANSACTION → UPDATE 상태 전이를 따른다.
+- [x] `USER`, `PASS`, `STAT`, `LIST`, `RETR`, `DELE`, `RSET`, `NOOP`, `QUIT` 를 처리한다.
+- [x] `UIDL`, `CAPA` 를 처리한다. (v0.2 설계에서 추가)
+- [x] `DELE` 한 메일은 `QUIT` 이후에만 실제로 삭제된다.
+- [x] 응답은 `+OK` / `-ERR` 형식을 지킨다.
+- [x] 확인 방법: Thunderbird 로 POP3 계정을 연결해서 v0.1 로 받은 메일을 내려받는다. (2026-12-18, Thunderbird 162 로 확인)
 
 ### v0.3 — 큐 + 외부 전달
 
@@ -114,6 +115,8 @@ Postfix + Dovecot 의 핵심 구조를 Java 로 다시 만든, 학습용 미니 
 | CI | GitHub Actions 빌드 · 테스트 | 빌드 도구가 정해진 뒤 추가 |
 
 v0.1 에서 결정됨 → [v0.1 설계 문서](superpowers/specs/2026-12-17-v0.1-smtp-maildir-design.md)
+
+v0.2 에서 결정됨 → [v0.2 설계 문서](superpowers/specs/2026-12-18-v0.2-pop3-design.md)
 
 ## 9. 성공의 모습
 

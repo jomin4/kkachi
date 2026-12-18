@@ -5,6 +5,26 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-18
+
+### Added
+
+- POP3 서버 (기본 `127.0.0.1:1110`): `USER`, `PASS`, `STAT`, `LIST`, `RETR`, `DELE`, `RSET`, `NOOP`, `QUIT`, 그리고 `UIDL`, `CAPA`
+- `DELE` 한 메일은 `QUIT` 뒤에만 실제로 삭제. 끊김 · 시간 초과 · 서버 종료 때는 지우지 않음
+- 로그인 때 `new/` 의 메일을 `cur/` 로 옮기고 파일 이름에 빈 꼬리표 `2,` 를 붙임. 구분자는 OS 별 (Windows `;`, 그 밖 `:`)
+- 같은 메일함에 두 번째 로그인은 `-ERR [IN-USE]`. 로그인 실패는 2초 지연, 3번 실패하면 연결 종료
+- 사용자 파일의 비밀번호 칸 `{PBKDF2-SHA256}` 해시와 `java -jar kkachi-server.jar pw` 명령. 칸이 비어 있으면 메일은 받지만 로그인은 못 함
+- 설정 키 `pop3_port`, `pop3_timeout`, `maildir_info_separator`
+- 새 모듈 `kkachi-pop3`. 줄 읽기와 TCP 서버 뼈대를 `kkachi-common` 으로 옮겨 SMTP 와 POP3 가 함께 씀
+- 서버가 SMTP 와 POP3 를 함께 실행하고 함께 종료. 시작 로그에 `pop3=` 추가
+- README 빠른 시작에 `nc` POP3 대화 예시, Thunderbird 설정, `pw` 사용법 추가
+- 참고 자료에 RFC 2449, RFC 3206 추가
+
+### Changed
+
+- 예제 `config/users` 의 alice · bob 에 시험용 비밀번호 해시를 넣음 (postmaster 는 비워 둠)
+- v0.1 사용자 파일은 수정 없이 계속 유효
+
 ## [0.1.0] - 2026-12-17
 
 ### Added

@@ -13,6 +13,8 @@
 | v0.1 | RFC 2034 | `ENHANCEDSTATUSCODES` 확장 — 확장 상태 코드를 쓰려면 EHLO 응답에서 광고한다 |
 | v0.1 | RFC 1870 | `SIZE` 확장 — EHLO 에서 최대 크기 광고, `MAIL FROM ... SIZE=` 사전 거부, 초과 시 `552` |
 | v0.2 | RFC 1939 | POP3 — 상태 전이, 명령, `+OK` / `-ERR` |
+| v0.2 | RFC 2449 | POP3 확장 — `CAPA`, 응답 코드, 응답 줄 255바이트 제한 |
+| v0.2 | RFC 3206 | POP3 응답 코드 — `AUTH`, `SYS/TEMP` |
 | v0.3 | RFC 5321 §5 | MX 조회 순서, A 레코드로의 대체 |
 | v0.3 | RFC 3464 | 반송 메일(DSN) 형식 |
 | v0.4 | RFC 6409 | 메일 제출(Submission) 포트의 역할 |

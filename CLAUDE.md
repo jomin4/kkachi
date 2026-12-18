@@ -16,7 +16,7 @@ Java 로 다시 만드는 **학습용 미니 메일서버**입니다. 운영용�
 ## 작업 방식
 
 - superpowers 워크플로를 따릅니다: brainstorming → 설계 문서 승인 → writing-plans → TDD 로 구현 → 리뷰.
-- **한 번에 한 버전만** 설계합니다. 지금 시작할 버전은 **v0.2** 입니다. (v0.1 완료)
+- **한 번에 한 버전만** 설계합니다. 지금 시작할 버전은 **v0.3** 입니다. (v0.1, v0.2 완료)
 - 브리프의 "결정됨" 항목은 바꾸지 말고, "열린 질문" 은 brainstorming 에서 사용자와 함께 정합니다.
 - 브리프와 다르게 가야 할 이유가 생기면 구현 전에 사용자에게 먼저 묻습니다.
 
@@ -37,16 +37,17 @@ Java 로 다시 만드는 **학습용 미니 메일서버**입니다. 운영용�
 - 커밋 메시지는 Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`).
 - 버전을 마칠 때 `CHANGELOG.md`, README 로드맵 체크박스, README "빠른 시작" 을 갱신합니다.
 
-## 빌드와 구조 (v0.1 에서 결정됨)
+## 빌드와 구조 (v0.1 · v0.2 에서 결정됨)
 
 - 빌드: Gradle wrapper + Kotlin DSL. 공통 설정은 `buildSrc` 의 `kkachi.java-conventions` 플러그인 (`-Xlint:all -Werror`).
   `./gradlew build` (Windows: `.\gradlew.bat build`) 가 모든 테스트를 돌립니다.
 - Java 25 (Temurin). 연결마다 가상 스레드 하나, 블로킹 I/O.
-- 모듈: `kkachi-common` → `kkachi-store` → `kkachi-smtp` → `kkachi-server` (오른쪽이 왼쪽에 의존).
-  SMTP 테스트 도우미(`SmtpTestClient`, `SmtpServerFixture`)는 `kkachi-smtp` 의 testFixtures 에 있습니다.
+- 모듈: `kkachi-common` → `kkachi-store` → `kkachi-smtp` / `kkachi-pop3` → `kkachi-server` (오른쪽이 왼쪽에 의존).
+  SMTP 테스트 도우미(`SmtpTestClient`, `SmtpServerFixture`)는 `kkachi-smtp` 의 testFixtures,
+  POP3 테스트 도우미(`Pop3TestClient`, `Pop3ServerFixture`)는 `kkachi-pop3` 의 testFixtures 에 있습니다.
 - 테스트: JUnit Jupiter + AssertJ.
 - CI: `.github/workflows/build.yml` (GitHub Actions, `./gradlew build`). GitHub 레포를 만든 뒤부터 동작합니다.
-- 자세한 결정 근거: `docs/superpowers/specs/2026-12-17-v0.1-smtp-maildir-design.md`
+- 자세한 결정 근거: `docs/superpowers/specs/2026-12-17-v0.1-smtp-maildir-design.md`, `docs/superpowers/specs/2026-12-18-v0.2-pop3-design.md`
 
 ## 레포 주인이 직접 바꿀 곳
 

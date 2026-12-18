@@ -22,7 +22,9 @@ import kkachi.common.AddressSyntaxException;
 import kkachi.common.ConfigException;
 import kkachi.common.MailAddress;
 import kkachi.common.PasswdFileUserDirectory;
+import kkachi.pop3.Pop3Config;
 import kkachi.smtp.SmtpConfig;
+import kkachi.store.MaildirMailboxes;
 
 /**
  * Resolved settings of kkachi.conf (spec 6.2). Relative paths stay relative to the
@@ -38,17 +40,23 @@ public record KkachiConfig(
         Duration smtpdTimeout,
         Path mailRoot,
         Path usersFile,
-        Optional<Path> logFile) {
+        Optional<Path> logFile,
+        int pop3Port,
+        Duration pop3Timeout,
+        char maildirInfoSeparator) {
 
     private static final char BOM = '\uFEFF';
     private static final Set<String> KNOWN_KEYS = Set.of(
             "myhostname", "mydestination", "inet_interfaces", "smtpd_port",
             "message_size_limit", "smtpd_recipient_limit", "smtpd_timeout",
-            "mail_root", "users_file", "log_file");
+            "mail_root", "users_file", "log_file",
+            "pop3_port", "pop3_timeout", "maildir_info_separator");
     private static final Pattern IPV4 = Pattern.compile("(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})");
     private static final Pattern IPV6 = Pattern.compile("[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*");
     private static final Pattern TIMEOUT = Pattern.compile("(\\d+)([smh]?)");
     private static final Duration MAX_TIMEOUT = Duration.ofHours(24);
+    private static final Duration MIN_POP3_TIMEOUT = Duration.ofMinutes(10);
+    private static final String SEPARATORS = ":;!";
     /** The whole message is held in memory (a byte array), so stay far below 2 GiB. */
     private static final long MAX_MESSAGE_SIZE = 1L << 30;
 
@@ -91,17 +99,26 @@ public record KkachiConfig(
         }
 
         String logFile = p.getProperty("log_file", "");
+        int smtpdPort = (int) number(name, p, "smtpd_port", 2525, 0, 65535);
+        int pop3Port = (int) number(name, p, "pop3_port", 1110, 0, 65535);
+        if (pop3Port != 0 && pop3Port == smtpdPort) {
+            throw error(name, "pop3_port", "must differ from smtpd_port");
+        }
         return new KkachiConfig(
                 hostname(name, p.getProperty("myhostname", "localhost")),
                 mydestination,
                 parseInterface(name, p.getProperty("inet_interfaces", "127.0.0.1")),
-                (int) number(name, p, "smtpd_port", 2525, 0, 65535),
+                smtpdPort,
                 number(name, p, "message_size_limit", 10240000L, 1, MAX_MESSAGE_SIZE),
                 (int) number(name, p, "smtpd_recipient_limit", 100, 1, Integer.MAX_VALUE),
-                timeout(name, p.getProperty("smtpd_timeout", "300")),
+                timeout(name, "smtpd_timeout", p.getProperty("smtpd_timeout", "300"),
+                        Duration.ofSeconds(1)),
                 path(name, "mail_root", p.getProperty("mail_root", "./data/maildir")),
                 path(name, "users_file", p.getProperty("users_file", "./config/users")),
-                logFile.isEmpty() ? Optional.empty() : Optional.of(path(name, "log_file", logFile)));
+                logFile.isEmpty() ? Optional.empty() : Optional.of(path(name, "log_file", logFile)),
+                pop3Port,
+                timeout(name, "pop3_timeout", p.getProperty("pop3_timeout", "10m"), MIN_POP3_TIMEOUT),
+                separator(name, p.getProperty("maildir_info_separator")));
     }
 
     /** Loads the users file and checks domains and postmaster against mydestination (spec 6.3). */
@@ -121,6 +138,10 @@ public record KkachiConfig(
             }
         }
         return users;
+    }
+
+    public Pop3Config toPop3Config() {
+        return new Pop3Config(inetInterfaces, pop3Port, pop3Timeout, Duration.ofSeconds(2), 3);
     }
 
     public SmtpConfig toSmtpConfig() {
@@ -196,10 +217,10 @@ public record KkachiConfig(
     }
 
     /** Postfix style: plain seconds, or a number with s, m or h suffix. */
-    private static Duration timeout(String file, String text) {
+    private static Duration timeout(String file, String key, String text, Duration min) {
         Matcher m = TIMEOUT.matcher(text);
         if (!m.matches() || m.group(1).length() > 9) {
-            throw error(file, "smtpd_timeout", "expected seconds or a number with s/m/h, got \"" + text + "\"");
+            throw error(file, key, "expected seconds or a number with s/m/h, got \"" + text + "\"");
         }
         long n = Long.parseLong(m.group(1));
         Duration d = switch (m.group(2)) {
@@ -207,10 +228,26 @@ public record KkachiConfig(
             case "h" -> Duration.ofHours(n);
             default -> Duration.ofSeconds(n);
         };
-        if (d.compareTo(Duration.ofSeconds(1)) < 0 || d.compareTo(MAX_TIMEOUT) > 0) {
-            throw error(file, "smtpd_timeout", "must be between 1s and 24h");
+        if (d.compareTo(min) < 0 || d.compareTo(MAX_TIMEOUT) > 0) {
+            throw error(file, key, "must be between " + (min.toMinutes() >= 1 ? min.toMinutes() + "m" : min.toSeconds() + "s")
+                    + " and 24h");
         }
         return d;
+    }
+
+    /** One of ':' ';' '!' (spec 6.2); ':' is invalid in NTFS file names, so it is refused on Windows. */
+    private static char separator(String file, String text) {
+        char def = MaildirMailboxes.defaultInfoSeparator();
+        if (text == null) {
+            return def;
+        }
+        if (text.length() != 1 || SEPARATORS.indexOf(text.charAt(0)) < 0) {
+            throw error(file, "maildir_info_separator", "must be one of : ; ! but got \"" + text + "\"");
+        }
+        if (text.charAt(0) == ':' && def == ';') {
+            throw error(file, "maildir_info_separator", "':' is not allowed on Windows (file names); use ; or !");
+        }
+        return text.charAt(0);
     }
 
     /** Accepts only IP literals so that no DNS lookup can happen at startup. */

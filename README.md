@@ -15,7 +15,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/language-Java-151515" alt="Java">
   <img src="https://img.shields.io/badge/license-MIT-151515" alt="MIT License">
-  <img src="https://img.shields.io/badge/status-v0.1%20released-2f6db5" alt="status">
+  <img src="https://img.shields.io/badge/status-v0.2%20released-2f6db5" alt="status">
   <img src="https://img.shields.io/badge/purpose-learning-767676" alt="learning project">
 </p>
 
@@ -40,7 +40,7 @@ Kkachi 는 그 구성도의 박스를 **하나씩 직접 코드로 만들어 보
 |---|---|---|---|
 | SMTP 수신 | Postfix `smtpd` (MTA) | EHLO · MAIL FROM · RCPT TO · DATA · RSET · QUIT, 응답 코드, 내 도메인만 수신 | v0.1 |
 | Maildir 저장 | local delivery (MDA) | 사용자별 Maildir 형식으로 저장 | v0.1 |
-| POP3 | Dovecot (MAA) | USER · PASS · STAT · LIST · RETR · DELE · QUIT | v0.2 |
+| POP3 (`kkachi-pop3`) | Dovecot pop3 (MAA) | USER · PASS · STAT · LIST · UIDL · RETR · DELE · QUIT, `new/` → `cur/` 이동, 비밀번호 해시 | v0.2 |
 | 큐 · 외부 전달 | Postfix `qmgr` · `smtp` | MX 조회, 4xx 재시도, 5xx 반송 | v0.3 |
 | 제출 · 인증 | Postfix submission (MSA) | 제출 포트 (기본 2587, 실제 서버의 587 역할), SMTP AUTH, STARTTLS | v0.4 |
 | 설정 · 로그 | `main.cf` · maillog | 도메인 · 사용자 설정, 단계별 로그 | 공통 |
@@ -48,7 +48,7 @@ Kkachi 는 그 구성도의 박스를 **하나씩 직접 코드로 만들어 보
 ## 로드맵
 
 - [x] **v0.1** SMTP 수신 + Maildir 저장 — `swaks` 로 보낸 메일이 파일로 저장된다
-- [ ] **v0.2** POP3 — Thunderbird 로 접속해 메일을 받아 본다
+- [x] **v0.2** POP3 — Thunderbird 로 접속해 메일을 받아 본다
 - [ ] **v0.3** 큐 + MX 조회 + 외부 전달 — Kkachi 두 대가 서로 메일을 주고받는다
 - [ ] **v0.4** 제출 포트 + 인증 + TLS — 메일 앱에서 로그인해 보내기까지 한 바퀴
 
@@ -61,7 +61,7 @@ Kkachi 는 **학습과 구조 이해를 위한 프로젝트이며 실제 메일 
 
 ## 빠른 시작
 
-필요한 것: Java 25 (Temurin 권장), 메일을 보낼 `swaks`. Gradle 은 wrapper 가 알아서 받습니다.
+필요한 것: Java 25 (Temurin 권장), 메일을 보낼 `swaks`, POP3 로 받아 볼 `nc` 또는 Thunderbird. Gradle 은 wrapper 가 알아서 받습니다.
 아래 명령은 모두 **레포 루트**에서 실행합니다. (상대 경로가 작업 폴더 기준입니다.)
 
 **1. 빌드**
@@ -76,7 +76,7 @@ Kkachi 는 **학습과 구조 이해를 위한 프로젝트이며 실제 메일 
 java -jar kkachi-server/build/libs/kkachi-server.jar --config config/kkachi.conf
 ```
 
-`started host=mail.kkachi.test ... listen=127.0.0.1:2525` 로그가 나오면 준비 끝입니다.
+`started host=mail.kkachi.test ... listen=127.0.0.1:2525 pop3=127.0.0.1:1110` 로그가 나오면 준비 끝입니다.
 (개발 중에는 `./gradlew :kkachi-server:run` 도 됩니다. 이 경우에도 레포 루트가 작업 폴더입니다.)
 종료는 `Ctrl+C` 입니다. 포트가 이미 쓰이고 있으면 `ERROR kkachi: cannot bind ...` 를 남기고 종료 코드 1 로 끝납니다.
 
@@ -147,6 +147,110 @@ $ nc -C 127.0.0.1 2525
 
 응답을 기다리지 않고 계속 보내는 클라이언트는, `DATA` 가 거부된 뒤 보낸 본문 줄이 명령으로 읽혀 로그에 남을 수 있습니다. (Postfix 도 같습니다.)
 
+### POP3 로 메일 받아 보기
+
+위에서 `alice@kkachi.test` 로 메일을 보냈다면 POP3 로 내려받을 수 있습니다.
+시험용 비밀번호는 alice 가 `alice-pw`, bob 이 `bob-pw` 입니다. (`config/users` 에는 해시만 있습니다.)
+로그인하면 서버가 `new/` 의 파일을 `cur/` 로 옮기고, `QUIT` 한 뒤에야 `DELE` 한 메일을 지웁니다.
+
+로그인 전후에 폴더를 비교해 봅니다. (서버를 켠 채로 다른 터미널에서)
+
+```text
+$ ls data/maildir/kkachi.test/alice/new data/maildir/kkachi.test/alice/cur
+data/maildir/kkachi.test/alice/cur:
+
+data/maildir/kkachi.test/alice/new:
+1797579433.M335618P26924Q1.mail.kkachi.test,S=423
+1797579433.M483823P26924Q2.mail.kkachi.test,S=425
+```
+
+`nc` 로 직접 대화합니다. (`swaks` 로 메일 두 통을 보낸 뒤의 출력이고, 줄임표 `…` 는 줄여 쓴 곳입니다.
+`RETR` 로 보이는 메일 머리(`Subject` 등)는 보낸 프로그램이 정하므로, 위 `swaks` 명령으로 보내면 아래와 조금 다를 수 있습니다.)
+
+```text
+$ nc -C 127.0.0.1 1110
++OK Kkachi POP3 ready
+> USER alice@kkachi.test
++OK
+> PASS alice-pw
++OK 2 messages
+> STAT
++OK 2 848
+> LIST
++OK
+1 423
+2 425
+.
+> UIDL
++OK
+1 1797579433.M335618P26924Q1.mail.kkachi.test,S=423
+2 1797579433.M483823P26924Q2.mail.kkachi.test,S=425
+.
+> RETR 1
++OK message follows
+Return-Path: <s@other.test>
+Received: from … ([127.0.0.1])
+	by mail.kkachi.test (Kkachi) with ESMTP id …
+	for <alice@kkachi.test>; Fri, 18 Dec 2026 16:37:13 +0900
+Date: Fri, 18 Dec 2026 16:37:13 +0900
+To: alice@kkachi.test
+From: s@other.test
+Subject: hello
+Message-Id: <…>
+
+hi alice
+
+
+.
+> DELE 2
++OK message 2 deleted
+> QUIT
++OK bye
+```
+
+`QUIT` 뒤에 폴더를 다시 보면, 메일이 `cur/` 로 옮겨져 있고 파일 이름 끝에 빈 꼬리표 `2,` 가 붙었습니다.
+지우기로 한 2번 메일은 사라졌습니다. (Windows 는 구분자가 `;` 라서 `;2,`, 그 밖에는 `:2,` 입니다.)
+
+```text
+$ ls data/maildir/kkachi.test/alice/new data/maildir/kkachi.test/alice/cur
+data/maildir/kkachi.test/alice/cur:
+1797579433.M335618P26924Q1.mail.kkachi.test,S=423;2,
+
+data/maildir/kkachi.test/alice/new:
+```
+
+같은 메일함에 동시에 두 번 로그인하면 두 번째는 `-ERR [IN-USE] Mailbox is locked by another session` 입니다.
+`DELE` 만 하고 `QUIT` 없이 끊으면 아무것도 지워지지 않습니다.
+
+### Thunderbird 로 받기
+
+계정 설정에서 수동으로 이렇게 넣습니다.
+
+| 항목 | 값 |
+|---|---|
+| 받는 서버 | POP3, `127.0.0.1`, 포트 `1110`, 연결 보안 없음, 인증 방식 일반 비밀번호 |
+| 사용자 이름 | `alice@kkachi.test` |
+| 비밀번호 | `alice-pw` |
+| 보내는 서버 | SMTP, `127.0.0.1`, 포트 `2525`, 연결 보안 없음, 인증 없음 |
+
+연결 보안이 없어서 Thunderbird 가 "암호화되지 않은 연결" 경고를 보일 수 있습니다. 로컬 시험이니 그대로 진행합니다.
+`kkachi.test` 사용자끼리는 보낼 수 있습니다. (v0.1 규칙)
+
+### 비밀번호 만들기 (`pw`)
+
+`config/users` 의 비밀번호 칸에는 해시를 넣습니다. `pw` 가 해시를 만들어 줍니다.
+
+```bash
+java -jar kkachi-server/build/libs/kkachi-server.jar pw
+```
+
+`Password:` 와 `Repeat password:` 를 (화면에 보이지 않게) 물어보고 해시 한 줄을 출력합니다.
+출력을 `carol@kkachi.test:` 뒤에 붙여 넣으면 됩니다. 매번 소금이 달라서 같은 비밀번호라도 결과가 다릅니다.
+비밀번호는 **ASCII 로 찍을 수 있는 문자(0x20~0x7E)만** 쓸 수 있습니다. 한글 등이 들어 있으면 `pw` 가 오류로 끝납니다.
+(POP3 명령 줄을 ASCII 로만 읽기 때문에, 그런 비밀번호로는 로그인할 수 없습니다.)
+파이프로 넣으면 표준 입력의 한 줄을 비밀번호로 씁니다: `echo carol-pw | java -jar kkachi-server/build/libs/kkachi-server.jar pw`.
+비밀번호 칸이 비어 있는 사용자는 메일은 받지만 POP3 로그인은 못 합니다. (예제의 postmaster)
+
 ### 설정
 
 `config/kkachi.conf` 는 Postfix `main.cf` 처럼 `이름 = 값` 형식입니다. 바꾼 뒤에는 서버를 다시 시작해야 적용됩니다.
@@ -160,18 +264,21 @@ $ nc -C 127.0.0.1 2525
 | `message_size_limit` | `10240000` | 메일 최대 크기(바이트), 최대 `1073741824` (1 GiB) |
 | `smtpd_recipient_limit` | `100` | 한 메일의 최대 수신자 수 |
 | `smtpd_timeout` | `300` | 명령을 기다리는 최대 시간 (`300s` · `5m` · `1h` 도 가능) |
+| `pop3_port` | `1110` | POP3 포트 (`smtpd_port` 와 달라야 함) |
+| `pop3_timeout` | `10m` | POP3 에서 명령을 기다리는 최대 시간 (`10m` ~ `24h`) |
+| `maildir_info_separator` | OS 기본값 | 파일 이름 꼬리표 구분자 (`:` `;` `!` 중 하나). Windows 기본 `;`, 그 밖 `:`. 메일이 `cur/` 에 들어간 뒤 바꾸면 UIDL 이 모두 바뀌어 클라이언트가 메일을 다시 내려받습니다 |
 | `mail_root` | `./data/maildir` | Maildir 최상위 폴더 |
 | `users_file` | `./config/users` | 사용자 파일 |
 | `log_file` | (비움) | 지정하면 콘솔과 함께 이 파일에도 로그를 남김 |
 
 Windows 에서도 경로에는 `/` 를 쓰세요. 역슬래시(`\`)가 있으면 시작할 때 오류가 납니다.
 
-사용자는 `config/users` 에 한 줄에 하나씩 `주소:` 로 적습니다. (비밀번호 칸은 v0.2 까지 비워 둡니다.)
+사용자는 `config/users` 에 한 줄에 하나씩 `주소:비밀번호해시` 로 적습니다. 비밀번호 칸을 비워 두면 메일만 받는 계정이 됩니다.
 `mydestination` 의 **도메인마다 `postmaster@도메인` 이 꼭 있어야** 합니다. 없으면 서버가 시작되지 않습니다.
 
 ```text
-alice@kkachi.test:
-bob@kkachi.test:
+alice@kkachi.test:{PBKDF2-SHA256}600000$…$…
+bob@kkachi.test:{PBKDF2-SHA256}600000$…$…
 postmaster@kkachi.test:
 carol@kkachi.test:
 ```
@@ -189,6 +296,7 @@ carol@kkachi.test:
 
 ## 사용 시 주의
 
+- POP3 비밀번호는 암호화 없이 전송됩니다. `127.0.0.1` 에서만 쓰세요. ([보안 정책](SECURITY.md))
 - 로컬 또는 Docker 내부 네트워크에서만 실행하세요. 인터넷에 공개하면 스팸 릴레이 시도의 표적이 됩니다.
 - 테스트 메일은 실제 외부 주소로 보내지 마세요.
 
