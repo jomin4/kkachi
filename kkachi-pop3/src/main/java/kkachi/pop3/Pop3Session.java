@@ -1,6 +1,7 @@
 package kkachi.pop3;
 
 import java.io.BufferedInputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -291,10 +292,44 @@ final class Pop3Session implements Session {
                 return;
             }
             send("+OK message follows"); // RFC 1939 §5
-            MessageWriter.write(content, socket.getOutputStream());
+            MessageWriter.write(logReadFailure(content, index + 1), socket.getOutputStream());
         } finally {
             writeLock.unlock();
         }
+    }
+
+    /**
+     * Wraps the content so that a failure while reading the file is logged as a server-side
+     * fault; otherwise it looks like a client disconnect when the connection is closed.
+     */
+    private InputStream logReadFailure(InputStream content, int number) {
+        return new FilterInputStream(content) {
+            @Override
+            public int read() throws IOException {
+                try {
+                    return super.read();
+                } catch (IOException e) {
+                    failed(e);
+                    throw e;
+                }
+            }
+
+            @Override
+            public int read(byte[] b, int off, int len) throws IOException {
+                try {
+                    return super.read(b, off, len);
+                } catch (IOException e) {
+                    failed(e);
+                    throw e;
+                }
+            }
+
+            private void failed(IOException e) {
+                endReason = "error";
+                LOG.warning(() -> "[" + id + "] cannot read message " + number + ": "
+                        + e.getMessage());
+            }
+        };
     }
 
     /** DELE only marks the message; the file goes away at QUIT (RFC 1939 §5, §6). */

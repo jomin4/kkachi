@@ -12,6 +12,12 @@ import java.nio.file.Path;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+import java.util.logging.SimpleFormatter;
 import java.util.stream.Stream;
 import kkachi.common.Authenticator;
 import kkachi.common.MailAddress;
@@ -320,5 +326,77 @@ class Pop3TransactionTest {
             assertThat(cmd(c, "DELE 1")).isEqualTo("+OK message 1 deleted");
             assertThat(cmd(c, "QUIT")).isEqualTo("-ERR some deleted messages not removed");
         }
+    }
+
+    @Test
+    void readFailureAfterOkIsLoggedAndClosesConnection() {
+        MailboxMessage m = new MailboxMessage("u1", 5, Path.of("x"));
+        Mailbox box = new Mailbox() {
+            @Override
+            public List<MailboxMessage> messages() {
+                return List.of(m);
+            }
+
+            @Override
+            public int movedToCur() {
+                return 0;
+            }
+
+            @Override
+            public InputStream openContent(MailboxMessage msg) {
+                return new InputStream() {
+                    private int n;
+
+                    @Override
+                    public int read() throws IOException {
+                        if (n++ < 5) {
+                            return 'a';
+                        }
+                        throw new IOException("disk fault");
+                    }
+                };
+            }
+
+            @Override
+            public int commit(Collection<MailboxMessage> toDelete) {
+                return 0;
+            }
+
+            @Override
+            public void close() {}
+        };
+        MailboxStore store = user -> box;
+        Authenticator auth = (login, pw) -> Optional.of(new MailAddress("alice", "kkachi.test"));
+        List<String> warnings = new CopyOnWriteArrayList<>();
+        Handler handler = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                if (record.getLevel() == Level.WARNING) {
+                    warnings.add(new SimpleFormatter().formatMessage(record));
+                }
+            }
+
+            @Override
+            public void flush() {}
+
+            @Override
+            public void close() {}
+        };
+        Logger log = Logger.getLogger("pop3d");
+        log.addHandler(handler);
+        Pop3ServerFixture fake = Pop3ServerFixture.start(Pop3ServerFixture.fastConfig(),
+                auth, store);
+        try {
+            try (Pop3TestClient c = fake.connect()) {
+                assertThat(login(c, "alice@kkachi.test", "x")).isEqualTo("+OK 1 messages");
+                c.send("RETR 1\r\n");
+                assertThat(c.readLine()).isEqualTo("+OK message follows");
+                assertThat(c.isClosedByServer()).isTrue();
+            }
+            fake.close(); // waits for the session, so the record has been published
+        } finally {
+            log.removeHandler(handler);
+        }
+        assertThat(warnings).anyMatch(w -> w.contains("cannot read message 1"));
     }
 }
