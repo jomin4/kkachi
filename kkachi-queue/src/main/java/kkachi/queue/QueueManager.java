@@ -289,7 +289,7 @@ public final class QueueManager implements AutoCloseable {
             };
             int tries = r.attempts() + 1;
             SMTP.info(": " + id + ": to=<" + r.address() + ">, relay=" + res.relay() + ", delay=" + delay + ", tries="
-                    + tries + ", status=" + status.name().toLowerCase(Locale.ROOT) + " (" + res.reply() + ")");
+                    + tries + ", status=" + status.name().toLowerCase(Locale.ROOT) + " (" + why(res) + ")");
             if (status == Status.BOUNCED) {
                 toBounce.add(res);
                 status = Status.DEFERRED; // written as bounced only after the bounce is stored (spec 8.5)
@@ -320,7 +320,10 @@ public final class QueueManager implements AutoCloseable {
                     remove(id);
                     return;
                 }
-                bounceKeys.clear(); // keep them deferred and build the bounce again next time
+                // Keep them deferred: the next run delivers to the remote server again and, if it still
+                // refuses, builds the bounce again. One extra delivery attempt is harmless (the remote
+                // just refuses once more) and keeps the envelope free of a separate "bounce owed" state.
+                bounceKeys.clear();
             }
             List<RecipientState> marked = new ArrayList<>();
             for (RecipientState r : updated) {
@@ -380,11 +383,14 @@ public final class QueueManager implements AutoCloseable {
             return true;
         }
         byte[] report = dsn.build(env, message, failed);
+        // RFC 6152 §3: the DSN copies the original headers raw, so it may carry 8-bit bytes; mark it so a
+        // later relay announces BODY=8BITMIME (or refuses) instead of sending 8-bit data as 7-bit.
+        BodyType bodyType = hasHighBit(report) ? BodyType.EIGHT_BIT_MIME : BodyType.SEVEN_BIT;
         String bounceId = QueueIds.next();
         try {
             // RFC 5321 §4.5.5: the bounce itself has an empty reverse-path.
             bounceStore.deliver(new Delivery("", List.of(new RecipientCopy(sender, NO_BYTES)), report, "bounce",
-                    bounceId, NO_BYTES, BodyType.SEVEN_BIT));
+                    bounceId, NO_BYTES, bodyType));
         } catch (MailStoreException e) {
             checkOpen(); // an interrupted write (ClosedByInterruptException) is not a storage failure
             QMGR.warning(": " + id + ": bounce could not be stored: " + e.getMessage());
@@ -392,6 +398,26 @@ public final class QueueManager implements AutoCloseable {
         }
         BOUNCE.info(": " + id + ": sender non-delivery notification: " + bounceId);
         return true;
+    }
+
+    private static boolean hasHighBit(byte[] bytes) {
+        for (byte b : bytes) {
+            if (b < 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Spec 10: a refusal from a remote server is quoted as {@code host mx.c.test said: 451 ...};
+     * a success reply and Kkachi's own reasons (DNS, connection refused) are shown as they are.
+     */
+    private static String why(RecipientResult res) {
+        if (res.outcome() != Outcome.SENT && !res.remoteMta().isEmpty()) {
+            return "host " + res.remoteMta() + " said: " + res.reply();
+        }
+        return res.reply();
     }
 
     /** Unfinished recipients grouped by lower-case domain, keeping first-seen order (spec 8.4). */

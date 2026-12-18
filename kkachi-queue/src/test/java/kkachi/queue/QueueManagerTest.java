@@ -34,7 +34,7 @@ class QueueManagerTest {
 
     private static final Duration MIN_BACKOFF = Duration.ofMillis(50);
     private static final QueueConfig CONFIG = new QueueConfig("mail.a.test", MIN_BACKOFF, Duration.ofMillis(200),
-            Duration.ofSeconds(5), Duration.ofMillis(100), 10, 50);
+            Duration.ofHours(1), Duration.ofMillis(100), 10, 50);
     private static final String MESSAGE = "From: alice@a.test\r\nSubject: hi\r\n\r\nbody\r\n";
 
     @TempDir Path root;
@@ -111,7 +111,7 @@ class QueueManagerTest {
             list.add(RecipientState.pending(addr(r)));
         }
         Envelope env = new Envelope(id, sender, now, message.length(), BodyType.SEVEN_BIT, 0, now, list);
-        store.prepare(env, message.getBytes(StandardCharsets.US_ASCII)).commit();
+        store.prepare(env, message.getBytes(StandardCharsets.UTF_8)).commit();
         return id;
     }
 
@@ -216,7 +216,7 @@ class QueueManagerTest {
     @Test
     void deferredRetryDoesNotWaitForRunDelay() throws Exception {
         QueueConfig slowRuns = new QueueConfig("mail.a.test", MIN_BACKOFF, Duration.ofMillis(200),
-                Duration.ofSeconds(5), Duration.ofHours(1), 10, 50);
+                Duration.ofHours(1), Duration.ofHours(1), 10, 50);
         transport.script("b.test", RecordingTransport.deferred());
         transport.hook(req -> {
             if (transport.requests().size() == 2) {
@@ -231,7 +231,7 @@ class QueueManagerTest {
     @Test
     void wakeUpPicksNewMail() throws Exception {
         QueueConfig slowRuns = new QueueConfig("mail.a.test", MIN_BACKOFF, Duration.ofMillis(200),
-                Duration.ofSeconds(5), Duration.ofHours(1), 10, 50);
+                Duration.ofHours(1), Duration.ofHours(1), 10, 50);
         transport.script("b.test", RecordingTransport.sent());
         start(slowRuns);
         enqueueTo("bob@b.test");
@@ -298,6 +298,56 @@ class QueueManagerTest {
         await("queue empty", this::queueEmpty);
         assertThat(transport.requests()).hasSize(1);
         assertThat(bounces.text(0)).contains("Status: 4.4.7\r\n");
+    }
+
+    @Test
+    void bounceWithEightBitHeadersIsStoredAsEightBit() throws Exception {
+        // DsnBuilder copies the original headers raw, so a raw UTF-8 Subject makes the bounce 8-bit;
+        // it must say so, or a relay would send it without BODY=8BITMIME (RFC 6152 §3).
+        transport.script("b.test", RecordingTransport.bounced());
+        enqueue("alice@a.test", "From: alice@a.test\r\nSubject: caf\u00e9\r\n\r\nbody\r\n", "bob@b.test");
+        start(CONFIG);
+        await("queue empty", () -> bounces.deliveries.size() == 1 && queueEmpty());
+        assertThat(bounces.deliveries.get(0).bodyType()).isEqualTo(BodyType.EIGHT_BIT_MIME);
+    }
+
+    @Test
+    void logLinesNameTheHostThatAnswered() throws Exception {
+        List<String> lines = new CopyOnWriteArrayList<>();
+        java.util.logging.Handler capture = new java.util.logging.Handler() {
+            @Override
+            public void publish(java.util.logging.LogRecord r) {
+                lines.add(r.getMessage());
+            }
+
+            @Override
+            public void flush() {}
+
+            @Override
+            public void close() {}
+        };
+        java.util.logging.Logger smtp = java.util.logging.Logger.getLogger("smtp");
+        smtp.addHandler(capture);
+        try {
+            transport.script("b.test", RecordingTransport.bounced());
+            transport.script("c.test", RecordingTransport.deferred());
+            transport.script("d.test", rcpt -> new kkachi.queue.transport.RecipientResult(rcpt,
+                    kkachi.queue.transport.Outcome.DEFERRED, "none",
+                    "connect to mx.d.test[127.0.0.1]:25: Connection refused", "4.4.1", ""));
+            transport.script("e.test", RecordingTransport.sent());
+            enqueueTo("bob@b.test", "carol@c.test", "dan@d.test", "erin@e.test");
+            start(CONFIG);
+            await("four log lines", () -> lines.size() >= 4);
+        } finally {
+            smtp.removeHandler(capture);
+        }
+        // Spec 10: replies from a remote server are quoted as "host X said: ...", Kkachi's own reasons plainly.
+        assertThat(lines).anyMatch(l -> l.endsWith(
+                "status=bounced (host mx.b.test said: 550 5.1.1 <bob@b.test>: User unknown)"));
+        assertThat(lines).anyMatch(l -> l.endsWith("status=deferred (host mx.c.test said: 451 4.3.0 try later)"));
+        assertThat(lines).anyMatch(l -> l.contains("to=<dan@d.test>, relay=none, ") && l.endsWith(
+                "status=deferred (connect to mx.d.test[127.0.0.1]:25: Connection refused)"));
+        assertThat(lines).anyMatch(l -> l.endsWith("status=sent (250 2.0.0 Ok)"));
     }
 
     @Test
@@ -382,7 +432,7 @@ class QueueManagerTest {
     @Test
     void processLimitIsRespected() throws Exception {
         QueueConfig two = new QueueConfig("mail.a.test", MIN_BACKOFF, Duration.ofMillis(200),
-                Duration.ofSeconds(5), Duration.ofMillis(100), 2, 50);
+                Duration.ofHours(1), Duration.ofMillis(100), 2, 50);
         transport.script("b.test", RecordingTransport.sent());
         transport.hook(req -> Thread.sleep(200));
         for (int i = 0; i < 5; i++) {

@@ -194,6 +194,22 @@ class RoutingStoreTest {
     }
 
     @Test
+    void maildirRuntimeExceptionRollsBackQueue() throws Exception {
+        MailStore broken = d -> {
+            throw new IllegalStateException("bug in the local store");
+        };
+
+        assertThatThrownBy(() -> routing(broken).deliver(
+                delivery(QueueIds.next(), "alice@a.test", "bob@b.test")))
+                .isInstanceOf(IllegalStateException.class);
+
+        assertThat(files(queueRoot.resolve("tmp"))).isEmpty();
+        assertThat(files(queueRoot.resolve("body"))).isEmpty();
+        assertThat(files(queueRoot.resolve("incoming"))).isEmpty();
+        assertThat(queued.get()).isZero();
+    }
+
+    @Test
     void maildirFailureRollsBackQueue() throws Exception {
         // A plain file where the domain folder should be makes the real MaildirStore fail.
         Files.createDirectories(mailRoot);

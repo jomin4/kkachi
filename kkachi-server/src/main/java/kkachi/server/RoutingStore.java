@@ -85,7 +85,8 @@ final class RoutingStore implements MailStore {
                 stored = maildir.deliver(new Delivery(delivery.reversePath(), local, delivery.message(),
                         delivery.sessionTag(), delivery.queueId(), delivery.sharedTraceHeaders(),
                         delivery.bodyType()));
-            } catch (MailStoreException e) {
+            } catch (MailStoreException | RuntimeException e) {
+                // Do not leave the prepared queue part in tmp/ until the next restart.
                 if (prepared != null) {
                     prepared.rollback();
                 }

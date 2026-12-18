@@ -139,7 +139,7 @@ class TwoDomainRelayTest {
         }
         assertThat(lines).anyMatch(l -> l.contains(" INFO  qmgr: " + id + ": from=<alice@a.test>, size="));
         assertThat(lines).anyMatch(l -> l.contains(" INFO  smtp: " + id + ": to=<nobody@b.test>, relay=")
-                && l.contains("status=bounced"));
+                && l.contains("status=bounced (host 127.0.0.1 said: 550 "));
         assertThat(lines).anyMatch(l -> l.contains(" INFO  bounce: " + id + ": sender non-delivery notification: "));
         assertThat(lines).anyMatch(l -> l.contains(" INFO  qmgr: recovered=0 tmp_removed=0 orphans_removed=0"));
         // No line glues the logger name to the text (qmgr6B24...).
