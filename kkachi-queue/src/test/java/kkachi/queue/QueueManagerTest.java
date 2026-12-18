@@ -47,11 +47,22 @@ class QueueManagerTest {
     static final class RecordingMailStore implements MailStore {
         final List<Delivery> deliveries = new CopyOnWriteArrayList<>();
         final AtomicBoolean failing = new AtomicBoolean();
+        /** When set, deliver blocks until interrupted, then fails like an interrupted FileChannel write. */
+        final AtomicBoolean blocking = new AtomicBoolean();
         volatile int calls;
 
         @Override
         public List<Path> deliver(Delivery delivery) throws MailStoreException {
             calls++;
+            if (blocking.get()) {
+                try {
+                    Thread.sleep(60_000);
+                } catch (InterruptedException e) {
+                    // ClosedByInterruptException leaves the interrupt status set; MaildirStore wraps it.
+                    Thread.currentThread().interrupt();
+                    throw new MailStoreException("interrupted", new java.nio.channels.ClosedByInterruptException());
+                }
+            }
             if (failing.get()) {
                 throw new MailStoreException("disk full", new IOException("disk full"));
             }
@@ -399,6 +410,25 @@ class QueueManagerTest {
         assertThat(statusOf(list(QueueFolder.ACTIVE).get(0), "bob@b.test")).isEqualTo(Status.PENDING);
         assertThat(count("incoming") + count("deferred")).isZero();
         assertThat(count("body")).isEqualTo(1);
+    }
+
+    @Test
+    void closeDuringExpiredBounceLeavesActive() throws Exception {
+        QueueConfig noLife = new QueueConfig("mail.a.test", MIN_BACKOFF, Duration.ofMillis(200),
+                Duration.ZERO, Duration.ofMillis(100), 10, 50);
+        bounces.blocking.set(true);
+        transport.script("b.test", RecordingTransport.bounced());
+        String id = enqueueTo("bob@b.test");
+        start(noLife);
+        await("bounce store entered", () -> bounces.calls == 1);
+
+        manager.close();
+
+        assertThat(list(QueueFolder.ACTIVE)).extracting(Envelope::queueId).containsExactly(id);
+        assertThat(statusOf(list(QueueFolder.ACTIVE).get(0), "bob@b.test")).isEqualTo(Status.PENDING);
+        assertThat(count("incoming") + count("deferred")).isZero();
+        assertThat(count("body")).isEqualTo(1);
+        assertThat(bounces.deliveries).isEmpty();
     }
 
     @Test

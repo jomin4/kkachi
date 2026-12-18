@@ -258,14 +258,13 @@ public final class QueueManager implements AutoCloseable {
                 results.addAll(transport.deliver(req)); // InterruptedException: leave active untouched
             }
         }
-        if (Thread.currentThread().isInterrupted() || closed) {
-            throw new InterruptedException("closing");
-        }
+        checkOpen();
         finish(env, message, results);
     }
 
     /** Applies the results of one run (spec 8.5). */
-    private void finish(Envelope env, byte[] message, List<RecipientResult> results) throws IOException {
+    private void finish(Envelope env, byte[] message, List<RecipientResult> results)
+            throws IOException, InterruptedException {
         String id = env.queueId();
         Instant now = clock.instant();
         Map<String, RecipientResult> byRcpt = new LinkedHashMap<>();
@@ -332,6 +331,7 @@ public final class QueueManager implements AutoCloseable {
             updated = marked;
         }
 
+        checkOpen(); // never take a destructive step once close() has begun
         Envelope next = env.with(updated, env.attempts(), env.nextAttempt());
         if (next.unfinished().isEmpty()) {
             remove(id);
@@ -341,6 +341,16 @@ public final class QueueManager implements AutoCloseable {
         Instant nextAttempt = now.plus(Backoff.delay(attempts, config.minimalBackoff(), config.maximalBackoff()));
         store.update(env.with(updated, attempts, nextAttempt), QueueFolder.ACTIVE);
         store.move(id, QueueFolder.ACTIVE, QueueFolder.DEFERRED);
+    }
+
+    /**
+     * Spec 8.6: once close() has begun (or this worker was interrupted), stop so the envelope stays in
+     * {@code active/} untouched. A failure caused by the interrupt must never lead to a destructive branch.
+     */
+    private void checkOpen() throws InterruptedException {
+        if (closed || Thread.currentThread().isInterrupted()) {
+            throw new InterruptedException("closing");
+        }
     }
 
     private void remove(String id) throws IOException {
@@ -354,7 +364,8 @@ public final class QueueManager implements AutoCloseable {
      * @return false if the bounce could not be stored and must be tried again; true if it was stored
      *     or must never be sent
      */
-    private boolean sendBounce(Envelope env, byte[] message, List<RecipientResult> failed) {
+    private boolean sendBounce(Envelope env, byte[] message, List<RecipientResult> failed)
+            throws InterruptedException {
         String id = env.queueId();
         if (env.sender().isEmpty()) {
             // RFC 5321 §4.5.5: never send a bounce for a message with a null reverse-path.
@@ -375,6 +386,7 @@ public final class QueueManager implements AutoCloseable {
             bounceStore.deliver(new Delivery("", List.of(new RecipientCopy(sender, NO_BYTES)), report, "bounce",
                     bounceId, NO_BYTES, BodyType.SEVEN_BIT));
         } catch (MailStoreException e) {
+            checkOpen(); // an interrupted write (ClosedByInterruptException) is not a storage failure
             QMGR.warning(id + ": bounce could not be stored: " + e.getMessage());
             return false;
         }
