@@ -164,7 +164,8 @@ data/maildir/kkachi.test/alice/new:
 1797579433.M483823P26924Q2.mail.kkachi.test,S=425
 ```
 
-`nc` 로 직접 대화합니다. (메일 두 통을 보낸 뒤의 실제 출력이고, 줄임표 `…` 는 줄여 쓴 곳입니다.)
+`nc` 로 직접 대화합니다. (`swaks` 로 메일 두 통을 보낸 뒤의 출력이고, 줄임표 `…` 는 줄여 쓴 곳입니다.
+`RETR` 로 보이는 메일 머리(`Subject` 등)는 보낸 프로그램이 정하므로, 위 `swaks` 명령으로 보내면 아래와 조금 다를 수 있습니다.)
 
 ```text
 $ nc -C 127.0.0.1 1110
@@ -245,6 +246,8 @@ java -jar kkachi-server/build/libs/kkachi-server.jar pw
 
 `Password:` 와 `Repeat password:` 를 (화면에 보이지 않게) 물어보고 해시 한 줄을 출력합니다.
 출력을 `carol@kkachi.test:` 뒤에 붙여 넣으면 됩니다. 매번 소금이 달라서 같은 비밀번호라도 결과가 다릅니다.
+비밀번호는 **ASCII 로 찍을 수 있는 문자(0x20~0x7E)만** 쓸 수 있습니다. 한글 등이 들어 있으면 `pw` 가 오류로 끝납니다.
+(POP3 명령 줄을 ASCII 로만 읽기 때문에, 그런 비밀번호로는 로그인할 수 없습니다.)
 파이프로 넣으면 표준 입력의 한 줄을 비밀번호로 씁니다: `echo carol-pw | java -jar kkachi-server/build/libs/kkachi-server.jar pw`.
 비밀번호 칸이 비어 있는 사용자는 메일은 받지만 POP3 로그인은 못 합니다. (예제의 postmaster)
 
@@ -263,7 +266,7 @@ java -jar kkachi-server/build/libs/kkachi-server.jar pw
 | `smtpd_timeout` | `300` | 명령을 기다리는 최대 시간 (`300s` · `5m` · `1h` 도 가능) |
 | `pop3_port` | `1110` | POP3 포트 (`smtpd_port` 와 달라야 함) |
 | `pop3_timeout` | `10m` | POP3 에서 명령을 기다리는 최대 시간 (`10m` ~ `24h`) |
-| `maildir_info_separator` | OS 기본값 | 파일 이름 꼬리표 구분자 (`:` `;` `!` 중 하나). Windows 기본 `;`, 그 밖 `:` |
+| `maildir_info_separator` | OS 기본값 | 파일 이름 꼬리표 구분자 (`:` `;` `!` 중 하나). Windows 기본 `;`, 그 밖 `:`. 메일이 `cur/` 에 들어간 뒤 바꾸면 UIDL 이 모두 바뀌어 클라이언트가 메일을 다시 내려받습니다 |
 | `mail_root` | `./data/maildir` | Maildir 최상위 폴더 |
 | `users_file` | `./config/users` | 사용자 파일 |
 | `log_file` | (비움) | 지정하면 콘솔과 함께 이 파일에도 로그를 남김 |

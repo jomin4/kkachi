@@ -58,6 +58,17 @@ class Pop3AuthorizationTest {
     }
 
     @Test
+    void mixedCaseUserLogsIn() {
+        try (Pop3TestClient c = fixture.connect()) {
+            c.readLine();
+            c.send("USER Alice@KKACHI.test\r\n");
+            assertThat(c.readLine()).startsWith("+OK");
+            c.send("PASS alice-pw\r\n");
+            assertThat(c.readLine()).isEqualTo("+OK 0 messages");
+        }
+    }
+
+    @Test
     void passWithSpaces() {
         try (Pop3TestClient c = fixture.connect()) {
             c.readLine();
