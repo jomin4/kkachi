@@ -276,4 +276,28 @@ class SmtpTransportTest {
         assertThat(r.get(0).outcome()).isEqualTo(Outcome.DEFERRED);
         assertThat(r.get(0).status()).isEqualTo("4.4.3");
     }
+
+    @Test
+    void dataAnswered250IsNotSent() throws Exception {
+        var replier = okExcept(l -> l.equals("DATA") ? "250 2.0.0 ok" : null);
+        try (var server = ScriptedSmtpServer.start(GREETING, replier)) {
+            List<RecipientResult> r = transportTo(server).deliver(request("bob@b.test"));
+
+            assertThat(r.get(0).outcome()).isEqualTo(Outcome.DEFERRED);
+            assertThat(r.get(0).status()).isEqualTo("4.5.0");
+            assertThat(server.received()).doesNotContain("body").endsWith("QUIT\r\n");
+        }
+    }
+
+    @Test
+    void ehloAnswered354IsProtocolError() throws Exception {
+        var replier = okExcept(l -> l.startsWith("EHLO") ? "354 what" : null);
+        try (var server = ScriptedSmtpServer.start(GREETING, replier)) {
+            List<RecipientResult> r = transportTo(server).deliver(request("bob@b.test"));
+
+            assertThat(r.get(0).outcome()).isEqualTo(Outcome.DEFERRED);
+            assertThat(r.get(0).status()).isEqualTo("4.5.0");
+            assertThat(server.received()).doesNotContain("MAIL");
+        }
+    }
 }

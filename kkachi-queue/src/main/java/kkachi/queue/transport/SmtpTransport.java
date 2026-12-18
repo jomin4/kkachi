@@ -226,6 +226,12 @@ public final class SmtpTransport implements Transport {
                 quit();
                 return failed(hello);
             }
+            if (hello.code() / 100 != 2 && hello.code() / 100 != 5) {
+                // RFC 5321 §4.2.1: EHLO/HELO answers are 2xx, 4xx or 5xx; anything else is a broken peer.
+                quit();
+                return new Attempt.Failed(NONE, "unexpected reply to EHLO/HELO: " + hello.firstLine(), "4.5.0",
+                        host.name());
+            }
             if (hello.code() / 100 == 5) {
                 finishFrom(hello);
                 quit();
@@ -273,7 +279,12 @@ public final class SmtpTransport implements Transport {
             socket.setSoTimeout(millis(timeouts.dataInit()));
             SmtpReply data = command("DATA");
             if (data.code() != 354) {
-                applyTo(accepted, data);
+                if (data.code() / 100 == 4 || data.code() / 100 == 5) {
+                    applyTo(accepted, data);
+                } else {
+                    // RFC 5321 §4.3.2: DATA is answered by 354, 4xx or 5xx; a 2xx would lose the message.
+                    finish(Outcome.DEFERRED, "unexpected reply to DATA: " + data.firstLine(), "4.5.0");
+                }
                 quit();
                 return new Attempt.Done(collect());
             }
