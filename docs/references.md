@@ -16,7 +16,12 @@
 | v0.2 | RFC 2449 | POP3 확장 — `CAPA`, 응답 코드, 응답 줄 255바이트 제한 |
 | v0.2 | RFC 3206 | POP3 응답 코드 — `AUTH`, `SYS/TEMP` |
 | v0.3 | RFC 5321 §5 | MX 조회 순서, A 레코드로의 대체 |
-| v0.3 | RFC 3464 | 반송 메일(DSN) 형식 |
+| v0.3 | RFC 3464 | 반송 메일(DSN) 형식 — `message/delivery-status` 의 `Final-Recipient`, `Action`, `Status` |
+| v0.3 | RFC 6522 | `multipart/report` — DSN 의 세 칸 구성, 원래 메일 머리만 담는 `text/rfc822-headers` |
+| v0.3 | RFC 3463 | 반송 · 재시도의 `Status` 값 (예: `5.1.1`, `4.4.1`, `5.4.6`) |
+| v0.3 | RFC 7505 | Null MX — MX 가 `.` 하나뿐인 도메인은 메일을 받지 않는다 |
+| v0.3 | RFC 3834 | 자동 응답 — 반송 메일의 `Auto-Submitted: auto-replied` |
+| v0.3 | RFC 6152 | `8BITMIME` — `MAIL FROM ... BODY=8BITMIME` 값을 큐까지 보존해 다음 서버에 전달 |
 | v0.4 | RFC 6409 | 메일 제출(Submission) 포트의 역할 |
 | v0.4 | RFC 3207 | SMTP STARTTLS |
 | v0.4 | RFC 4954 | SMTP AUTH |

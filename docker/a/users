@@ -1,0 +1,4 @@
+# a.test users (Docker two-domain test). Hashes made by "java -jar kkachi-server.jar pw".
+# The test passwords are in the README and docker/DockerTest.java, never here.
+alice@a.test:{PBKDF2-SHA256}600000$1NKyT05Hl2W04d4jrloR2Q$hdovSPUIREb/faeqNvsJ7W9R5aAf+pB57NB29SNUyNk
+postmaster@a.test:

@@ -38,6 +38,7 @@ class KkachiEndToEndTest {
                 extra.contains("pop3_port") ? "" : "pop3_port = 0",
                 "mail_root = " + slashes(d.resolve("maildir")),
                 "users_file = " + slashes(d.resolve("users")),
+                "queue_directory = " + slashes(d.resolve("queue")),
                 extra), StandardCharsets.UTF_8);
         return KkachiConfig.load(d.resolve("kkachi.conf"));
     }

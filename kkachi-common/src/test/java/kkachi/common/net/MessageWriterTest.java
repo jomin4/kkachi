@@ -1,4 +1,4 @@
-package kkachi.pop3;
+package kkachi.common.net;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

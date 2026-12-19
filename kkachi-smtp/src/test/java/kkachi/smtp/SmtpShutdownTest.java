@@ -188,7 +188,7 @@ class SmtpShutdownTest {
     @Test
     void shutdownDoesNotHangWhenThe421WriteBlocks() {
         SmtpConfig config = SmtpServerFixture.defaultConfig();
-        RecipientPolicy policy = new RecipientPolicy(Set.of("kkachi.test"), a -> true, 100);
+        RecipientPolicy policy = new RecipientPolicy(Set.of("kkachi.test"), a -> true, 100, java.util.List.of());
         SmtpSession session = new SmtpSession(new StuckSocket(), "c1", config, policy,
                 d -> List.of(), s -> {});
         assertTimeoutPreemptively(Duration.ofSeconds(5), session::shutdown);
@@ -216,7 +216,7 @@ class SmtpShutdownTest {
     void acceptLoopSurvivesAnAcceptError() {
         assertTimeoutPreemptively(LIMIT, () -> {
             SmtpConfig config = SmtpServerFixture.defaultConfig();
-            RecipientPolicy policy = new RecipientPolicy(Set.of("kkachi.test"), a -> true, 100);
+            RecipientPolicy policy = new RecipientPolicy(Set.of("kkachi.test"), a -> true, 100, java.util.List.of());
             List<String> warnings = new CopyOnWriteArrayList<>();
             Handler capture = new Handler() {
                 @Override

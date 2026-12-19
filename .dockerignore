@@ -1,0 +1,3 @@
+# Docker build context for docker/Dockerfile is the repo root; send only the server jar.
+*
+!kkachi-server/build/libs/kkachi-server.jar

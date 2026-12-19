@@ -10,11 +10,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import kkachi.common.ConfigException;
+import kkachi.common.net.Cidr;
 import kkachi.pop3.Pop3Config;
+import kkachi.queue.QueueConfig;
 import kkachi.smtp.SmtpConfig;
 import kkachi.store.MaildirMailboxes;
 import org.junit.jupiter.api.Test;
@@ -241,10 +245,19 @@ class KkachiConfigTest {
         KkachiConfig atRoot = new KkachiConfig(c.myhostname(), c.mydestination(),
                 c.inetInterfaces(), c.smtpdPort(), c.messageSizeLimit(), c.smtpdRecipientLimit(),
                 c.smtpdTimeout(), c.mailRoot(), root.resolve(c.usersFile()), c.logFile(),
-                c.pop3Port(), c.pop3Timeout(), c.maildirInfoSeparator());
+                c.pop3Port(), c.pop3Timeout(), c.maildirInfoSeparator(),
+                c.mynetworks(), c.queueDirectory(), c.minimalBackoffTime(), c.maximalBackoffTime(),
+                c.maximalQueueLifetime(), c.queueRunDelay(), c.smtpClientPort(), c.defaultProcessLimit(),
+                c.hopcountLimit());
 
         assertThat(c.mydestination()).isEqualTo(List.of("kkachi.test"));
         assertThat(atRoot.loadUsers().users()).hasSize(3);
+        // The example file spells out every v0.3 key with its default value.
+        assertThat(c.mynetworks()).containsExactly(Cidr.parse("127.0.0.1/32"), Cidr.parse("::1/128"));
+        assertThat(c.toQueueConfig()).isEqualTo(new QueueConfig(c.myhostname(), Duration.ofSeconds(300),
+                Duration.ofSeconds(4000), Duration.ofDays(5), Duration.ofSeconds(300), 10, 50));
+        assertThat(c.queueDirectory()).isEqualTo(Path.of("./data/queue"));
+        assertThat(c.smtpClientPort()).isEqualTo(25);
     }
 
     private static final String BASE = "mydestination = kkachi.test\n";
@@ -306,5 +319,110 @@ class KkachiConfigTest {
                     .isInstanceOf(ConfigException.class)
                     .hasMessageContaining("pop3_port");
         }
+    }
+
+    // ---- v0.3: relay and queue settings (spec 6.2) ----
+
+    @Test
+    void queueDefaults(@TempDir Path d) throws IOException {
+        KkachiConfig c = load(d, BASE);
+
+        assertThat(c.mynetworks()).containsExactly(Cidr.parse("127.0.0.1/32"), Cidr.parse("::1/128"));
+        assertThat(c.queueDirectory()).isEqualTo(Path.of("./data/queue"));
+        assertThat(c.minimalBackoffTime()).isEqualTo(Duration.ofSeconds(300));
+        assertThat(c.maximalBackoffTime()).isEqualTo(Duration.ofSeconds(4000));
+        assertThat(c.maximalQueueLifetime()).isEqualTo(Duration.ofDays(5));
+        assertThat(c.queueRunDelay()).isEqualTo(Duration.ofSeconds(300));
+        assertThat(c.smtpClientPort()).isEqualTo(25);
+        assertThat(c.defaultProcessLimit()).isEqualTo(10);
+        assertThat(c.hopcountLimit()).isEqualTo(50);
+    }
+
+    @Test
+    void toQueueConfigMapsFields(@TempDir Path d) throws IOException {
+        KkachiConfig c = load(d, BASE + "myhostname = mail.kkachi.test\nminimal_backoff_time = 10s\n"
+                + "maximal_backoff_time = 1m\nmaximal_queue_lifetime = 2h\nqueue_run_delay = 5s\n"
+                + "default_process_limit = 3\nhopcount_limit = 20\n");
+
+        assertThat(c.toQueueConfig()).isEqualTo(new QueueConfig("mail.kkachi.test", Duration.ofSeconds(10),
+                Duration.ofMinutes(1), Duration.ofHours(2), Duration.ofSeconds(5), 3, 20));
+    }
+
+    @Test
+    void parsesDaySuffixForQueueTimes(@TempDir Path d) throws IOException {
+        assertThat(load(d, BASE + "maximal_queue_lifetime = 5d\n").maximalQueueLifetime())
+                .isEqualTo(Duration.ofDays(5));
+        // No 24h cap on queue times.
+        assertThat(load(d, BASE + "maximal_backoff_time = 2d\n").maximalBackoffTime())
+                .isEqualTo(Duration.ofDays(2));
+        // The old timeout keys keep their s/m/h syntax and 24h cap.
+        assertThatThrownBy(() -> load(d, BASE + "smtpd_timeout = 1d\n"))
+                .isInstanceOf(ConfigException.class).hasMessageContaining("smtpd_timeout");
+    }
+
+    @Test
+    void mynetworksParsesList(@TempDir Path d) throws IOException {
+        assertThat(load(d, BASE + "mynetworks = 10.0.0.0/8 , 192.168.1.5\n").mynetworks())
+                .containsExactly(Cidr.parse("10.0.0.0/8"), Cidr.parse("192.168.1.5/32"));
+    }
+
+    @Test
+    void mynetworksEmptyMeansNobodyRelays(@TempDir Path d) throws IOException {
+        assertThat(load(d, BASE + "mynetworks =\n").mynetworks()).isEmpty();
+    }
+
+    @Test
+    void mynetworksRejectsOpenRelay(@TempDir Path d) {
+        assertThatThrownBy(() -> load(d, BASE + "mynetworks = 127.0.0.1/32, 0.0.0.0/0\n"))
+                .isInstanceOf(ConfigException.class)
+                .hasMessageContaining("mynetworks: 0.0.0.0/0 would make an open relay");
+        assertThatThrownBy(() -> load(d, BASE + "mynetworks = ::/0\n"))
+                .isInstanceOf(ConfigException.class)
+                .hasMessageContaining("mynetworks: ::/0 would make an open relay");
+    }
+
+    @Test
+    void mynetworksRejectsBadEntry(@TempDir Path d) {
+        for (String bad : List.of("10.0.0", "10.0.0.0/33", "mail.example.test", "1.2.3.4/x")) {
+            assertThatThrownBy(() -> load(d, BASE + "mynetworks = " + bad + "\n"))
+                    .as(bad)
+                    .isInstanceOf(ConfigException.class)
+                    .hasMessageContaining("mynetworks");
+        }
+    }
+
+    @Test
+    void rejectsBadQueueValues(@TempDir Path d) {
+        Map<String, String> bad = new LinkedHashMap<>();
+        bad.put("minimal_backoff_time = 0", "minimal_backoff_time");
+        bad.put("queue_run_delay = 0", "queue_run_delay");
+        bad.put("minimal_backoff_time = 10m\nmaximal_backoff_time = 5m", "maximal_backoff_time");
+        bad.put("maximal_queue_lifetime = 3w", "maximal_queue_lifetime");
+        bad.put("smtp_client_port = 0", "smtp_client_port");
+        bad.put("smtp_client_port = 65536", "smtp_client_port");
+        bad.put("default_process_limit = 0", "default_process_limit");
+        bad.put("hopcount_limit = 0", "hopcount_limit");
+        for (Map.Entry<String, String> e : bad.entrySet()) {
+            assertThatThrownBy(() -> load(d, BASE + e.getKey() + "\n"))
+                    .as(e.getKey())
+                    .isInstanceOf(ConfigException.class)
+                    .hasMessageContaining(e.getValue());
+        }
+    }
+
+    @Test
+    void maximalQueueLifetimeZeroAllowed(@TempDir Path d) throws IOException {
+        assertThat(load(d, BASE + "maximal_queue_lifetime = 0\n").maximalQueueLifetime()).isZero();
+    }
+
+    @Test
+    void equalBackoffTimesAllowed(@TempDir Path d) throws IOException {
+        KkachiConfig c = load(d, BASE + "minimal_backoff_time = 1s\nmaximal_backoff_time = 1s\n");
+        assertThat(c.maximalBackoffTime()).isEqualTo(Duration.ofSeconds(1));
+    }
+
+    @Test
+    void queueDirectoryIsAPath(@TempDir Path d) throws IOException {
+        assertThat(load(d, BASE + "queue_directory = ./q\n").queueDirectory()).isEqualTo(Path.of("./q"));
     }
 }

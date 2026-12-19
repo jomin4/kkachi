@@ -1,17 +1,20 @@
-package kkachi.pop3;
+package kkachi.common.net;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 
-/** Writes a message as a POP3 multi-line body: CRLF line ends, dot-stuffed, ending with ".". */
-final class MessageWriter {
+/**
+ * Writes a message as a dot-stuffed multi-line body: CRLF line ends, leading "." doubled, ending with ".".
+ * Used by POP3 (RFC 1939 §3) and SMTP DATA (RFC 5321 §4.5.2).
+ */
+public final class MessageWriter {
 
     private static final int BUFFER_SIZE = 8192;
 
     private MessageWriter() {}
 
-    static void write(InputStream content, OutputStream out) throws IOException {
+    public static void write(InputStream content, OutputStream out) throws IOException {
         byte[] in = new byte[BUFFER_SIZE];
         byte[] buf = new byte[BUFFER_SIZE];
         int used = 0;

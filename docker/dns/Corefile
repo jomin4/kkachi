@@ -1,0 +1,11 @@
+# Fake DNS for the Docker two-domain test: answers only the .test zone.
+# There is no "forward" plugin on purpose: other names are never sent to a real DNS server.
+test:53 {
+    file /etc/coredns/test.zone
+    log
+    errors
+}
+
+.:53 {
+    errors
+}
