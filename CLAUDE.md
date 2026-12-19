@@ -16,8 +16,7 @@ Java 로 다시 만드는 **학습용 미니 메일서버**입니다. 운영용�
 ## 작업 방식
 
 - superpowers 워크플로를 따릅니다: brainstorming → 설계 문서 승인 → writing-plans → TDD 로 구현 → 리뷰.
-- **한 번에 한 버전만** 설계합니다. v0.1, v0.2 는 완료. **v0.3 은 구현이 끝났고 `./gradlew dockerTest` 실제 실행 확인을 기다리는 중**입니다.
-  그 확인이 통과해야 v0.3 완료이며, 그다음에 **v0.4** 설계를 시작합니다.
+- **한 번에 한 버전만** 설계합니다. v0.1 ~ v0.3 은 완료. 다음은 **v0.4** 설계입니다.
 - 브리프의 "결정됨" 항목은 바꾸지 말고, "열린 질문" 은 brainstorming 에서 사용자와 함께 정합니다.
 - 브리프와 다르게 가야 할 이유가 생기면 구현 전에 사용자에게 먼저 묻습니다.
 
@@ -50,7 +49,7 @@ Java 로 다시 만드는 **학습용 미니 메일서버**입니다. 운영용�
   큐 테스트 도우미(`FakeMxResolver`, `ScriptedSmtpServer`, `RecordingTransport`)는 `kkachi-queue` 의 testFixtures 에 있습니다.
 - 테스트: JUnit Jupiter + AssertJ.
 - CI: `.github/workflows/build.yml` (GitHub Actions, `./gradlew build`). GitHub 레포를 만든 뒤부터 동작합니다.
-- `./gradlew dockerTest` 는 Docker 두 동네 시험(`docker/`)입니다. Docker 엔진이 필요하고 `build` · `check` 에는 들어가지 않습니다.
+- `./gradlew dockerTest` 는 Docker 두 동네 시험(`docker/`)입니다. Docker 엔진과 `PATH` 의 Java 21 이상이 필요하고 `build` · `check` 에는 들어가지 않습니다.
 - 실행 jar `kkachi-server/build/libs/kkachi-server.jar` 는 의존 모듈을 모두 담은 단일 jar 입니다 (Docker 이미지가 이것을 복사).
 - 자세한 결정 근거: `docs/superpowers/specs/2026-12-17-v0.1-smtp-maildir-design.md`, `docs/superpowers/specs/2026-12-18-v0.2-pop3-design.md`,
   `docs/superpowers/specs/2026-12-18-v0.3-queue-relay-design.md`
