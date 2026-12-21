@@ -23,6 +23,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.logging.Level;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.logging.Logger;
 import javax.net.ssl.SSLSession;
 import javax.net.ssl.SSLSocket;
@@ -807,16 +809,32 @@ final class SmtpSession implements Session {
      * without an initial response, so that credentials never reach the log.
      */
     private static String maskAuth(String text) {
-        if (!verbOf(text).equals("AUTH")) {
+        // Also malformed lines (leading blanks, tabs or other control chars as separators):
+        // anything that starts with AUTH is masked, whatever the dispatcher makes of it.
+        Matcher auth = AUTH_LINE.matcher(text);
+        if (!auth.matches()) {
             return text;
         }
-        String[] parts = text.trim().split(" +", 3);
-        if (parts.length < 2) {
+        String rest = auth.group(1);
+        if (rest.isBlank()) {
             return "AUTH";
         }
-        String masked = "AUTH " + parts[1].toUpperCase(Locale.ROOT);
-        return parts.length > 2 ? masked + " ***" : masked;
+        // RFC 4422 §3.1: a mechanism name is 1 to 20 of A-Z, 0-9, "-", "_"; only such a token
+        // is shown, so a credential sent in its place is not logged
+        Matcher mech = AUTH_MECHANISM.matcher(rest);
+        if (!mech.matches()) {
+            return "AUTH ***";
+        }
+        String masked = "AUTH " + mech.group(1).toUpperCase(Locale.ROOT);
+        return mech.group(2).isBlank() ? masked : masked + " ***";
     }
+
+    /** A line starting with AUTH (any case, even glued on), after any blanks or control chars. */
+    private static final Pattern AUTH_LINE =
+            Pattern.compile("(?is)[\\s\\x00-\\x1f]*AUTH(.*)");
+    /** The mechanism token after AUTH, then whatever follows it (one blank or control char). */
+    private static final Pattern AUTH_MECHANISM =
+            Pattern.compile("(?s)[\\s\\x00-\\x1f]+([A-Za-z0-9_-]{1,20})((?:[\\s\\x00-\\x1f].*)?)");
 
     /** Client text goes to the log: escape control chars (CR, ESC, ...) as {@code \xNN}. */
     private static String escapeControls(String text) {

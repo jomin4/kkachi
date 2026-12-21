@@ -241,6 +241,44 @@ class SmtpAuthTest {
     }
 
     @Test
+    void bareAuthIs504() {
+        try (SmtpServerFixture f = start(); SmtpTestClient c = f.connect()) {
+            tlsSession(c);
+            c.send("AUTH\r\n");
+            assertThat(c.readReply()).isEqualTo("504 5.5.4 Unrecognized authentication type\r\n");
+        }
+    }
+
+    @Test
+    void malformedAuthLinesAreMaskedInLog() {
+        try (LogCapture log = new LogCapture(); SmtpServerFixture f = start();
+                SmtpTestClient c = f.connect()) {
+            tlsSession(c);
+            // replies are whatever the dispatcher gives these lines; only the log is checked
+            c.send("AUTH\tPLAIN " + ALICE_PLAIN + "\r\n");
+            assertThat(c.readReply()).startsWith("500");
+            c.send(" AUTH PLAIN " + ALICE_PLAIN + "\r\n");
+            assertThat(c.readReply()).startsWith("500");
+            c.send("AUTH PLAIN\t" + ALICE_PLAIN + "\r\n");
+            assertThat(c.readReply()).startsWith("504");
+            c.send("AUTH\0PLAIN\0" + ALICE_PLAIN + "\r\n");
+            assertThat(c.readReply()).startsWith("500");
+            c.send("AUTH " + ALICE_PLAIN + "\r\n");
+            assertThat(c.readReply()).startsWith("504");
+            c.send("AUTH" + ALICE_PLAIN + "\r\n");
+            assertThat(c.readReply()).startsWith("500");
+            c.send("QUIT\r\n");
+            c.readReply();
+            List<String> messages = List.copyOf(log.messages);
+            String upper = ALICE_PLAIN.toUpperCase(java.util.Locale.ROOT);
+            assertThat(messages).noneSatisfy(m -> assertThat(m).containsAnyOf(
+                    ALICE_PLAIN, upper, ALICE_PLAIN.substring(0, 12), upper.substring(0, 12)));
+            assertThat(messages.stream().filter(m -> m.endsWith("< AUTH PLAIN ***"))).hasSize(4);
+            assertThat(messages.stream().filter(m -> m.endsWith("< AUTH ***"))).hasSize(2);
+        }
+    }
+
+    @Test
     void secondAuthIs503() {
         try (SmtpServerFixture f = start(); SmtpTestClient c = f.connect()) {
             tlsSession(c);
@@ -369,11 +407,31 @@ class SmtpAuthTest {
                 c.send("QUIT\r\n");
                 c.readReply();
             }
+            try (SmtpTestClient c = f.connect()) {
+                tlsSession(c);
+                c.send("AUTH PLAIN\r\n");
+                assertThat(c.readReply()).isEqualTo("334 \r\n");
+                c.send(ALICE_PLAIN + "\r\n");
+                assertThat(c.readReply()).isEqualTo(OK);
+                c.send("QUIT\r\n");
+                c.readReply();
+            }
+            try (SmtpTestClient c = f.connect()) {
+                tlsSession(c);
+                c.send("auth login " + b64("alice@kkachi.test") + "\r\n");
+                c.readReply();
+                c.send(b64("alice-pw") + "\r\n");
+                assertThat(c.readReply()).isEqualTo(OK);
+                c.send("QUIT\r\n");
+                c.readReply();
+            }
             List<String> messages = List.copyOf(log.messages);
             assertThat(messages).noneSatisfy(m -> assertThat(m).containsAnyOf(
                     "alice-pw", ALICE_PLAIN, b64("alice-pw"), b64("alice@kkachi.test")));
             assertThat(messages).anySatisfy(m -> assertThat(m).endsWith("< AUTH PLAIN ***"));
             assertThat(messages).anySatisfy(m -> assertThat(m).endsWith("< AUTH LOGIN"));
+            assertThat(messages).anySatisfy(m -> assertThat(m).endsWith("< AUTH PLAIN"));
+            assertThat(messages).anySatisfy(m -> assertThat(m).endsWith("< AUTH LOGIN ***"));
             assertThat(messages).anySatisfy(m -> assertThat(m).endsWith("< ***"));
             assertThat(messages).anySatisfy(m ->
                     assertThat(m).endsWith("auth ok: method=PLAIN, user=alice@kkachi.test"));
