@@ -5,6 +5,26 @@
 
 ## [Unreleased]
 
+### Added
+
+- 제출 포트 (`submission_port`, 기본 2587): 같은 smtpd 를 제출 설정으로 한 번 더 띄움 (Postfix `master.cf` 의 submission). 받기 포트(2525)의 동작은 v0.3 그대로
+- `STARTTLS` (RFC 3207): JSSE 로 직접 구현, TLS 1.2 · 1.3 만 허용. 인증서는 `keytool` 로 만든 PKCS12 (`smtpd_tls_keystore`)
+- `AUTH PLAIN` · `AUTH LOGIN` (RFC 4954, RFC 4616): TLS 연결 뒤에만 허용, 비밀번호 검사는 v0.2 의 `Authenticator`
+- 보낸 사람 검사: 로그인한 본인 주소(대소문자 무시)가 아닌 `MAIL FROM` 은 `553 5.7.1`. 로그인한 사용자는 다른 도메인 앞 메일도 v0.3 큐로 보낼 수 있음
+- `Received:` 헤더의 `with ESMTPS` · `ESMTPSA`
+- 설정 키 `submission_port`, `smtpd_tls_keystore`, `smtpd_tls_keystore_password`. 키스토어가 없으면 제출 포트는 꺼진 채 시작 (`submission disabled: ...` 로그)
+- Docker 시험 확인 6 · 7 (제출 포트 로그인 · 전달, 받기 포트 거절 유지). 확인 4 의 대기 시간은 150초로 늘림
+- Thunderbird 수동 확인용 `docker/compose.thunderbird.yaml` (포트는 `127.0.0.1` 에만 공개)
+- 테스트 도우미 `TestTls` (`kkachi-smtp` 의 testFixtures)
+- README 빠른 시작에 제출 포트 켜기 (STARTTLS 인증서 만들기), Docker 절에 확인 6 · 7 과 Thunderbird 안내, 설정 표에 v0.4 키 추가
+
+### Security
+
+- TLS 1.2 이상만 허용 (RFC 8996, RFC 8314)
+- 비밀번호 · AUTH base64 · 키스토어 비밀번호는 로그, 오류 메시지, 응답, `toString()` 에 나오지 않음
+- 로그인 3회 실패하면 연결을 끊음
+- 암호화(STARTTLS) 전에는 `AUTH` 를 받지 않음
+
 ## [0.3.0] - 2026-12-19
 
 ### Added

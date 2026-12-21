@@ -42,7 +42,7 @@ Kkachi 는 그 구성도의 박스를 **하나씩 직접 코드로 만들어 보
 | Maildir 저장 | local delivery (MDA) | 사용자별 Maildir 형식으로 저장 | v0.1 |
 | POP3 (`kkachi-pop3`) | Dovecot pop3 (MAA) | USER · PASS · STAT · LIST · UIDL · RETR · DELE · QUIT, `new/` → `cur/` 이동, 비밀번호 해시 | v0.2 |
 | 큐 · 외부 전달 (`kkachi-queue`) | Postfix `qmgr` · `smtp` | 폴더 큐, MX 조회, SMTP 클라이언트, 4xx 재시도, 5xx · 기간 초과 DSN 반송, `mynetworks` 중계 허용 | v0.3 |
-| 제출 · 인증 | Postfix submission (MSA) | 제출 포트 (기본 2587, 실제 서버의 587 역할), SMTP AUTH, STARTTLS | v0.4 |
+| 제출 · 인증 (`kkachi-smtp`, 같은 smtpd 를 제출 설정으로 한 번 더 띄움) | Postfix `master.cf` 의 `submission` 줄 (MSA) | 제출 포트 (기본 2587, 실제 서버의 587 역할), STARTTLS, AUTH PLAIN · LOGIN, 로그인한 본인 주소로만 보내기 | v0.4 |
 | 설정 · 로그 | `main.cf` · maillog | 도메인 · 사용자 설정, 단계별 로그 | 공통 |
 
 ## 로드맵
@@ -50,7 +50,7 @@ Kkachi 는 그 구성도의 박스를 **하나씩 직접 코드로 만들어 보
 - [x] **v0.1** SMTP 수신 + Maildir 저장 — `swaks` 로 보낸 메일이 파일로 저장된다
 - [x] **v0.2** POP3 — Thunderbird 로 접속해 메일을 받아 본다
 - [x] **v0.3** 큐 + MX 조회 + 외부 전달 — Kkachi 두 대가 서로 메일을 주고받는다
-- [ ] **v0.4** 제출 포트 + 인증 + TLS — 메일 앱에서 로그인해 보내기까지 한 바퀴
+- [ ] **v0.4** 제출 포트 + 인증 + TLS — 메일 앱에서 로그인해 보내기까지 한 바퀴 (구현 완료, Thunderbird 확인은 아직)
 
 자세한 완료 기준은 [프로젝트 브리프](docs/PROJECT_BRIEF.md) 에 있습니다.
 
@@ -118,6 +118,48 @@ swaks --to x@other.test --from s@other.test --server 127.0.0.1:2525
 `mynetworks` 를 기본값으로 두고 다른 도메인으로 보내면 메일이 `data/queue/` 에 들어가고, 서버가 컴퓨터의 DNS 로 MX 를 찾습니다.
 **실제 외부 메일 주소로는 보내지 마세요.** 다른 도메인으로 전달하는 모습은 아래 [Docker 로 두 동네 시험](#docker-로-두-동네-시험-v03) 에서
 인터넷과 끊긴 네트워크 안에서 봅니다.
+
+### 제출 포트 켜기 (v0.4)
+
+제출 포트(기본 2587)는 STARTTLS 로 암호화한 뒤 AUTH 로 로그인한 사용자만 쓸 수 있습니다. 인증서가 없으면 이 포트는 **꺼진 채로** 시작합니다
+(`submission disabled: smtpd_tls_keystore is not set` 로그). 받기 포트(2525)는 v0.3 그대로 동작합니다.
+
+#### STARTTLS 인증서 (STARTTLS certificate)
+
+`keytool` (JDK 에 들어 있음) 로 자체 서명 인증서를 만듭니다. 레포 루트에서 실행합니다. `./data/` 는 git 이 무시하므로 개인 키가 커밋되지 않습니다.
+`CN` 과 `san=dns:` 에는 `config/kkachi.conf` 의 `myhostname` 을 씁니다. 비밀번호(`<비밀번호>`)는 **직접 골라** 두 곳에 같은 값으로 넣으세요.
+
+```bash
+mkdir -p data/tls
+keytool -genkeypair -alias kkachi -keyalg EC -groupname secp256r1 \
+  -dname "CN=mail.kkachi.test" -ext san=dns:mail.kkachi.test -validity 3650 \
+  -storetype PKCS12 -keystore ./data/tls/kkachi.p12 \
+  -storepass <비밀번호> -keypass <비밀번호>
+```
+
+그런 다음 `config/kkachi.conf` 끝의 두 줄 주석을 풀고 비밀번호를 적은 뒤 서버를 다시 시작합니다.
+(레포에 커밋하는 예제 파일에는 비밀번호를 적지 않았습니다. 직접 만든 값을 적은 파일을 커밋하지 않도록 주의하세요.)
+
+```text
+smtpd_tls_keystore = ./data/tls/kkachi.p12
+smtpd_tls_keystore_password = <비밀번호>
+```
+
+`started ...` 로그에 제출 포트(`submission=127.0.0.1:2587`)가 보이면 준비 끝입니다. swaks 로 확인합니다.
+`<pw>` 는 `config/users` 에 해시를 만들어 둔 alice 의 비밀번호입니다. (시험용 `alice-pw`)
+
+```bash
+swaks --server 127.0.0.1:2587 -tls --auth PLAIN --auth-user alice@kkachi.test --auth-password <pw> \
+  --from alice@kkachi.test --to bob@kkachi.test
+```
+
+자체 서명 인증서라 swaks 는 인증서를 검증하지 않고 진행합니다. 받는 쪽 `Received:` 헤더에 `with ESMTPSA` 가 붙고,
+로그인한 본인이 아닌 주소(`--from` 이 alice 가 아닌 경우)는 `553 5.7.1` 로 거부됩니다.
+
+- 비밀번호를 정할 때: 키스토어 비밀번호는 설정 파일에 평문으로 적히니 다른 곳에서 쓰는 비밀번호를 재사용하지 마세요. 그리고 이 파일(`config/kkachi.conf`)을 커밋하지 마세요.
+- POP3(1110)는 **여전히 평문**입니다. 이번 버전에서 암호화한 것은 제출 포트뿐이고, 메일을 받는 쪽 비밀번호는 암호화 없이 오갑니다. `127.0.0.1` 에서만 쓰세요.
+- **Docker 밖에서 띄운 Kkachi 로 Thunderbird 에서 외부 주소로 보내지 마세요.** 제출 포트로 로그인하면 다른 도메인 메일도 큐에 들어가고, 이때 서버는 실제 DNS 로 MX 를 찾아 실제 서버에 보내려 합니다.
+  Thunderbird 로 보내 보는 확인은 아래 Docker 절의 네트워크 안에서만 하세요.
 
 ### Windows 에서 swaks 실행
 
@@ -294,13 +336,17 @@ mailnet 네트워크 (172.30.0.0/24, internal: 인터넷과 끊김)
 ./gradlew dockerTest       # Windows(PowerShell): .\gradlew.bat dockerTest
 ```
 
-jar 를 만든 뒤 컨테이너를 띄우고 다섯 가지를 확인합니다. 끝나면 성공 · 실패와 상관없이 컨테이너와 볼륨을 지웁니다 (`down -v`).
+jar 를 만든 뒤 컨테이너를 띄우고 일곱 가지를 확인합니다. 끝나면 성공 · 실패와 상관없이 컨테이너와 볼륨을 지웁니다 (`down -v`).
 
 1. `alice@a.test → bob@b.test` 가 b 에 도착 (tester 가 POP3 로 bob 으로 로그인해 `RETR`)
 2. `bob@b.test → alice@a.test` 반대 방향도 도착
 3. 없는 사용자 `nobody@b.test` 앞 메일 → alice 에게 반송(DSN)이 도착 (`Final-Recipient`, `Status: 5.1.1`)
 4. b 를 멈춘 사이에 보낸 메일이 a 의 `/data/queue/deferred/` 에 들어가고, b 를 다시 켜면 배달됨
 5. a 를 재시작해도 큐에 있던 메일이 배달됨
+6. (v0.4) 제출 포트: STARTTLS → AUTH PLAIN 으로 alice 가 로그인해 bob 에게 보내면 b 에 도착하고, 받은 메일에 `ESMTPSA` 가 찍힘. 로그인 전 · TLS 전 · 남의 주소로 보내기는 거부됨
+7. (v0.4) 받기 포트(25)는 여전히 `STARTTLS` · `AUTH` 를 `502 5.5.1` 로 거절하고, 로그인 없는 제출은 거부됨
+
+확인 4 는 b 가 다시 켜질 때까지 최대 150초를 기다려서 전체 시험이 이전보다 조금 더 걸립니다.
 
 모두 `PASS` 면 종료 코드 0, 하나라도 실패하면 a · b 의 로그를 출력하고 종료 코드 1 입니다.
 Docker 엔진이 꺼져 있으면 `the Docker engine is not reachable` 를 출력하고 바로 실패합니다.
@@ -334,6 +380,28 @@ docker compose -f docker/compose.yaml start b     # 몇 초 안에 배달되고 
 
 다 봤으면 정리합니다: `docker compose -f docker/compose.yaml down -v`
 
+**Thunderbird 로 확인하기** (v0.4, 수동)
+
+Docker 네트워크 안의 a 에서 로그인해 b 의 bob 에게 보내 봅니다. 외부로는 나가지 않습니다 (가짜 DNS 는 `.test` 말고는 답하지 않음).
+
+```bash
+./gradlew :kkachi-server:jar
+docker compose -f docker/compose.yaml -f docker/compose.thunderbird.yaml up -d --build dns a b
+```
+
+`docker/compose.thunderbird.yaml` 은 컨테이너의 포트를 이 컴퓨터의 `127.0.0.1` 에만 내보냅니다. Thunderbird 에 계정 두 개를 수동으로 넣습니다.
+
+| 계정 | 항목 | 값 |
+|---|---|---|
+| alice | 보내는 서버 | SMTP, `127.0.0.1`, 포트 `12587`, 연결 보안 STARTTLS, 인증 방식 일반 비밀번호 |
+| alice | 사용자 이름 · 비밀번호 | `alice@a.test` / `alice-pw` |
+| bob | 받는 서버 | POP3, `127.0.0.1`, 포트 `11111`, 연결 보안 없음, 인증 방식 일반 비밀번호 |
+| bob | 사용자 이름 · 비밀번호 | `bob@b.test` / `bob-pw` |
+
+- 인증서는 자체 서명이라 Thunderbird 가 경고를 띄웁니다. **보안 예외를 등록**하고 진행합니다. (인증서 이름은 `mx.a.test` 라서 `127.0.0.1` 과 이름이 다르다는 경고도 함께 나옵니다. 시험용이라 괜찮습니다.)
+- alice 계정으로 `bob@b.test` 에게 메일을 보내고, bob 계정에서 받기를 눌러 도착을 확인합니다. 받은 메일 원본 보기에서 `ESMTPSA` 를 찾아 봅니다.
+- 다 쓴 뒤에는 꼭 정리합니다: `docker compose -f docker/compose.yaml -f docker/compose.thunderbird.yaml down -v`
+
 ### 설정
 
 `config/kkachi.conf` 는 Postfix `main.cf` 처럼 `이름 = 값` 형식입니다. 바꾼 뒤에는 서버를 다시 시작해야 적용됩니다.
@@ -362,6 +430,9 @@ docker compose -f docker/compose.yaml start b     # 몇 초 안에 배달되고 
 | `smtp_client_port` | `25` | 상대 메일 서버에 연결할 포트 |
 | `default_process_limit` | `10` | 동시에 진행하는 외부 배달 수의 상한 |
 | `hopcount_limit` | `50` | `Received:` 헤더가 이 수 이상이면 메일이 돈다고 보고 반송 |
+| `submission_port` | `2587` | 제출 포트 (`smtpd_port` · `pop3_port` 와 달라야 함). 인증서가 없으면 꺼짐 |
+| `smtpd_tls_keystore` | (비움) | STARTTLS 인증서와 개인 키 (`keytool` 로 만든 PKCS12 파일). 비우면 제출 포트가 꺼지고, 값이 있는데 파일이 없거나 열 수 없으면 시작 오류 |
+| `smtpd_tls_keystore_password` | (비움) | 위 파일의 비밀번호. 로그와 오류 메시지에는 나오지 않음 |
 
 Windows 에서도 경로에는 `/` 를 쓰세요. 역슬래시(`\`)가 있으면 시작할 때 오류가 납니다.
 시간 값은 숫자만 쓰면 초이고, `300s` · `5m` · `1h` 처럼 단위를 붙일 수 있습니다 (큐 키는 `5d` 같은 일 단위도 됨).
@@ -392,7 +463,8 @@ carol@kkachi.test:
 
 ## 사용 시 주의
 
-- POP3 비밀번호는 암호화 없이 전송됩니다. `127.0.0.1` 에서만 쓰세요. ([보안 정책](SECURITY.md))
+- POP3 비밀번호는 암호화 없이 전송됩니다 (제출 포트만 STARTTLS 를 씁니다). `127.0.0.1` 에서만 쓰세요. ([보안 정책](SECURITY.md))
+- Docker 밖에서 띄운 Kkachi 로 Thunderbird 에서 외부 주소로 보내지 마세요. 제출 포트로 로그인하면 실제 DNS 로 MX 를 찾아 실제 서버에 보내려 합니다.
 - 로컬 또는 Docker 내부 네트워크에서만 실행하세요. 인터넷에 공개하면 스팸 릴레이 시도의 표적이 됩니다.
 - 테스트 메일은 실제 외부 주소로 보내지 마세요.
 
