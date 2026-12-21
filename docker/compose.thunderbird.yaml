@@ -1,0 +1,34 @@
+# Manual check with Thunderbird (v0.4 spec 10.2). For people only: ./gradlew dockerTest does not use this file.
+# Always use it together with compose.yaml:
+#
+#   docker compose -f docker/compose.yaml -f docker/compose.thunderbird.yaml up -d --build dns a b
+#   docker compose -f docker/compose.yaml -f docker/compose.thunderbird.yaml down -v
+#
+# mailnet is internal (no way out), so a and b also join "hostlink", a normal bridge network, only to publish
+# ports. Every port is published on 127.0.0.1 only, never on other interfaces of this computer:
+#
+#   127.0.0.1:12587 -> a:587  submission (STARTTLS + AUTH PLAIN, user alice@a.test)
+#   127.0.0.1:11110 -> a:110  POP3 of alice@a.test
+#   127.0.0.1:11111 -> b:110  POP3 of bob@b.test
+#
+# The containers still resolve names only through the fake DNS (docker/dns), which knows nothing but .test.
+# Mail to an address outside .test cannot be delivered and comes back as a bounce; it never leaves Docker.
+# Do NOT try the same thing with Kkachi running outside Docker: there it would use the real DNS.
+
+services:
+  a:
+    networks:
+      hostlink: {}
+    ports:
+      - "127.0.0.1:12587:587"
+      - "127.0.0.1:11110:110"
+
+  b:
+    networks:
+      hostlink: {}
+    ports:
+      - "127.0.0.1:11111:110"
+
+networks:
+  hostlink:
+    driver: bridge

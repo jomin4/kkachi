@@ -4,8 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Base64;
 import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
@@ -137,6 +139,24 @@ class OpenRelayTest {
             assertThat(c.readReply()).startsWith("554 5.7.1 <victim@other.test>: Relay access denied");
             c.send("DATA\r\n");
             assertThat(c.readReply()).startsWith("503 ");
+            c.send("QUIT\r\n");
+            c.readReply();
+        }
+        assertNothingStored();
+    }
+
+    @Test
+    void authOnMtaPortIsNotImplementedAndGrantsNoRelay() throws IOException {
+        // v0.4 spec section 7.6: the MTA port has no AUTH, so a valid login changes nothing
+        String alicePlain = Base64.getEncoder().encodeToString(
+                "\0alice@kkachi.test\0alice-pw".getBytes(StandardCharsets.UTF_8));
+        try (SmtpTestClient c = greeted()) {
+            c.send("AUTH PLAIN " + alicePlain + "\r\n");
+            assertThat(c.readReply()).isEqualTo("502 5.5.1 Command not implemented\r\n");
+            c.send("MAIL FROM:<alice@kkachi.test>\r\n");
+            assertThat(c.readReply()).startsWith("250 ");
+            c.send("RCPT TO:<victim@other.test>\r\n");
+            assertThat(c.readReply()).startsWith("554 5.7.1 <victim@other.test>: Relay access denied");
             c.send("QUIT\r\n");
             c.readReply();
         }

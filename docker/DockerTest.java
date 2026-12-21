@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit;
  * Docker two-domain test (spec 11.2). Run from the repo root: {@code java docker/DockerTest.java}
  * (or {@code ./gradlew dockerTest}, which builds the jar first).
  *
- * <p>Starts dns, a.test and b.test on an internal Docker network, runs the five checks through the tester
+ * <p>Starts dns, a.test and b.test on an internal Docker network, runs the seven checks through the tester
  * container, and always tears everything down ({@code down -v}). On failure it prints the logs of a and b
  * and exits with 1. Nothing here talks to the internet: the network is {@code internal: true} and the fake
  * DNS answers only {@code .test}.
@@ -32,10 +32,15 @@ public final class DockerTest {
     private static final String BOB_PW = "bob-pw";
     private static final String MX_A = "mx.a.test";
     private static final String MX_B = "mx.b.test";
+    private static final String SUBMISSION_PORT = "587";
 
     private static final Duration UP_TIMEOUT = Duration.ofMinutes(10);
     private static final Duration STEP_TIMEOUT = Duration.ofMinutes(3);
     private static final int DELIVERY_TIMEOUT_SEC = 60;
+    // While b is stopped its address answers nothing, so a's connect hangs until the kernel gives up
+    // ("No route to host" after ARP / SYN retries, seen 15 to 90 s on Docker Desktop; Linux stops SYN retries
+    // after about 127 s). The envelope reaches deferred/ only after that, so this wait is longer.
+    private static final int DEFERRED_TIMEOUT_SEC = 150;
 
     public static void main(String[] args) throws Exception {
         String problem = preflight();
@@ -60,6 +65,11 @@ public final class DockerTest {
             all &= check(results, "4. b stopped: mail waits in a's deferred/, delivered after b starts",
                     DockerTest::deferredWhileBStopped);
             all &= check(results, "5. a restarted: queued mail is still delivered", DockerTest::survivesRestartOfA);
+            all &= check(results,
+                    "6. alice logs in on a's submission port (STARTTLS + AUTH) and mail reaches bob@b.test",
+                    DockerTest::aliceSubmitsToBob);
+            all &= check(results, "7. a's submission port refuses MAIL before AUTH (530)",
+                    DockerTest::submissionNeedsAuth);
             ok = all;
         } catch (Exception e) {
             results.add("FAIL setup: " + e.getMessage());
@@ -78,7 +88,7 @@ public final class DockerTest {
         System.exit(ok ? 0 : 1);
     }
 
-    // ---- the five checks (spec 11.2) ----
+    // ---- checks 1 to 5 (v0.3 spec 11.2), 6 and 7 (v0.4 spec 10.1) ----
 
     private static void aliceToBob() throws Exception {
         String token = token("a2b");
@@ -125,6 +135,18 @@ public final class DockerTest {
             compose(STEP_TIMEOUT, "start", "b"); // a failure here shows up as the delivery check failing
         }
         expectRetr(MX_B, BOB, BOB_PW, token);
+    }
+
+    private static void aliceSubmitsToBob() throws Exception {
+        String token = token("submit");
+        require(tester("submit", MX_A, SUBMISSION_PORT, ALICE, ALICE_PW, ALICE, BOB, token) == 0,
+                "submit " + ALICE + " -> " + BOB + " via " + MX_A + ":" + SUBMISSION_PORT + " failed");
+        expectRetr(MX_B, BOB, BOB_PW, token);
+    }
+
+    private static void submissionNeedsAuth() throws Exception {
+        require(tester("expect-auth-required", MX_A, SUBMISSION_PORT) == 0,
+                MX_A + ":" + SUBMISSION_PORT + " did not answer MAIL before AUTH with 530");
     }
 
     // ---- helpers ----
@@ -174,7 +196,7 @@ public final class DockerTest {
 
     /** Waits until a's deferred/ holds an envelope (spec 8.1: deferred/{id}.env). */
     private static void awaitDeferred() throws Exception {
-        Instant deadline = Instant.now().plusSeconds(DELIVERY_TIMEOUT_SEC);
+        Instant deadline = Instant.now().plusSeconds(DEFERRED_TIMEOUT_SEC);
         while (Instant.now().isBefore(deadline)) {
             Result ls = run(STEP_TIMEOUT, true, composeCommand("exec", "-T", "a", "ls", "/data/queue/deferred"));
             if (ls.code() == 0 && ls.output().contains(".env")) {

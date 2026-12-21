@@ -16,7 +16,7 @@ Java 로 다시 만드는 **학습용 미니 메일서버**입니다. 운영용�
 ## 작업 방식
 
 - superpowers 워크플로를 따릅니다: brainstorming → 설계 문서 승인 → writing-plans → TDD 로 구현 → 리뷰.
-- **한 번에 한 버전만** 설계합니다. v0.1 ~ v0.3 은 완료. 다음은 **v0.4** 설계입니다.
+- **한 번에 한 버전만** 설계합니다. v0.1 ~ v0.3 은 완료. **v0.4** 는 구현 완료, Thunderbird 확인 대기 중입니다. (출시 표시는 사용자가 확인한 뒤)
 - 브리프의 "결정됨" 항목은 바꾸지 말고, "열린 질문" 은 brainstorming 에서 사용자와 함께 정합니다.
 - 브리프와 다르게 가야 할 이유가 생기면 구현 전에 사용자에게 먼저 묻습니다.
 
@@ -44,7 +44,7 @@ Java 로 다시 만드는 **학습용 미니 메일서버**입니다. 운영용�
 - Java 25 (Temurin). 연결마다 가상 스레드 하나, 블로킹 I/O.
 - 모듈: `kkachi-common` → `kkachi-store` → `kkachi-smtp` / `kkachi-pop3` / `kkachi-queue` → `kkachi-server` (오른쪽이 왼쪽에 의존).
   `kkachi-smtp` 와 `kkachi-queue` 는 서로를 모릅니다. 받는 사람을 Maildir 과 큐로 나누는 `RoutingStore` 는 `kkachi-server` 에 있습니다.
-  SMTP 테스트 도우미(`SmtpTestClient`, `SmtpServerFixture`)는 `kkachi-smtp` 의 testFixtures,
+  SMTP 테스트 도우미(`SmtpTestClient`, `SmtpServerFixture`)는 `kkachi-smtp` 의 testFixtures (TLS 시험용 `TestTls` 도 여기),
   POP3 테스트 도우미(`Pop3TestClient`, `Pop3ServerFixture`)는 `kkachi-pop3` 의 testFixtures,
   큐 테스트 도우미(`FakeMxResolver`, `ScriptedSmtpServer`, `RecordingTransport`)는 `kkachi-queue` 의 testFixtures 에 있습니다.
 - 테스트: JUnit Jupiter + AssertJ.
@@ -52,7 +52,8 @@ Java 로 다시 만드는 **학습용 미니 메일서버**입니다. 운영용�
 - `./gradlew dockerTest` 는 Docker 두 동네 시험(`docker/`)입니다. Docker 엔진과 `PATH` 의 Java 21 이상이 필요하고 `build` · `check` 에는 들어가지 않습니다.
 - 실행 jar `kkachi-server/build/libs/kkachi-server.jar` 는 의존 모듈을 모두 담은 단일 jar 입니다 (Docker 이미지가 이것을 복사).
 - 자세한 결정 근거: `docs/superpowers/specs/2026-12-17-v0.1-smtp-maildir-design.md`, `docs/superpowers/specs/2026-12-18-v0.2-pop3-design.md`,
-  `docs/superpowers/specs/2026-12-18-v0.3-queue-relay-design.md`
+  `docs/superpowers/specs/2026-12-18-v0.3-queue-relay-design.md`,
+  `docs/superpowers/specs/2026-12-20-v0.4-submission-auth-tls-design.md`
 
 ## 레포 주인이 직접 바꿀 곳
 

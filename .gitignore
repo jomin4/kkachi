@@ -32,6 +32,8 @@ Thumbs.db
 *.pem
 *.key
 *.p12
+# Test-only keystore for the TLS tests; never use it for a real server.
+!kkachi-smtp/src/testFixtures/resources/kkachi/smtp/test-keystore.p12
 *.jks
 
 # Local config overrides

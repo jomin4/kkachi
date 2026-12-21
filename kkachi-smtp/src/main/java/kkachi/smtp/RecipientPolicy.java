@@ -11,7 +11,8 @@ import kkachi.common.net.Cidr;
 
 /**
  * Decides whether a RCPT TO recipient is accepted (v0.3 spec section 7.1). This is the
- * open-relay gate: a recipient outside our domains is accepted only from a client in {@code mynetworks}.
+ * open-relay gate: a recipient outside our domains is accepted only from a client in {@code mynetworks}
+ * or from a session that has logged in on the submission port (v0.4 spec 7.5).
  */
 public final class RecipientPolicy {
 
@@ -41,17 +42,30 @@ public final class RecipientPolicy {
      * @param client        the connected peer; {@code null} is never trusted
      */
     public Reply check(MailAddress rcpt, int acceptedSoFar, InetAddress client) {
+        // The MTA port has no AUTH, so it never relays for a logged-in user (v0.4 spec 7.6).
+        return check(rcpt, acceptedSoFar, client, false);
+    }
+
+    /**
+     * Checks one recipient; the first matching rule decides.
+     *
+     * @param acceptedSoFar recipients already accepted in this transaction
+     * @param client        the connected peer; {@code null} is never trusted
+     * @param authenticated the session has logged in with AUTH (submission port only, v0.4 spec 7.5)
+     */
+    public Reply check(MailAddress rcpt, int acceptedSoFar, InetAddress client, boolean authenticated) {
         String shown = "<" + rcpt + ">";
         if (acceptedSoFar >= recipientLimit) {
             // RFC 5321 §4.5.3.1.10 (too many recipients), RFC 3463 §3.6 (4.5.3)
             return Reply.of(452, "4.5.3", "Too many recipients");
         }
         boolean local = mydestination.contains(rcpt.domain().toLowerCase(Locale.ROOT));
-        if (!local && !isTrusted(client)) {
+        // RFC 4954 §1, RFC 6409 §4.3: an authenticated submission client may relay to any domain.
+        if (!local && !authenticated && !isTrusted(client)) {
             // RFC 5321 §3.9.2 / §7.1 (relaying refused), RFC 3463 §3.8 (5.7.1)
             return Reply.of(554, "5.7.1", shown + ": Relay access denied");
         }
-        // A trusted client relaying to a foreign domain gets the same local-part check
+        // A trusted or authenticated client relaying to a foreign domain gets the same local-part check
         // (RFC 5321 §3.9.2: relay only what we are asked to, no legacy routing tricks).
         String localPart = rcpt.localPart();
         if (localPart.indexOf('%') >= 0 || localPart.indexOf('!') >= 0 || localPart.indexOf('@') >= 0) {

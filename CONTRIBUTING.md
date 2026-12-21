@@ -22,8 +22,8 @@ Kkachi 에 관심을 가져 주셔서 고맙습니다. 이 프로젝트는 메�
 
 | 도구 | 필요한 버전 | Windows 에서 |
 |---|---|---|
-| `swaks` | v0.1 ~ | Perl 스크립트라 WSL 또는 Docker 로 실행하는 것이 가장 간단합니다 |
-| Thunderbird | v0.2 ~ | 그대로 설치 |
+| `swaks` | v0.1 ~ (v0.4 는 `-tls` 지원 버전) | Perl 스크립트라 WSL 또는 Docker 로 실행하는 것이 가장 간단합니다 |
+| Thunderbird | v0.2 ~ | 그대로 설치. v0.4 제출 확인은 `docker/compose.thunderbird.yaml` 로 (README 참고) |
 | Docker | v0.3 ~ (필수) | Docker Desktop (WSL 2 백엔드) |
 | `nc` / `telnet` | 선택 | WSL 의 `nc`, 또는 "Telnet 클라이언트" Windows 기능 |
 

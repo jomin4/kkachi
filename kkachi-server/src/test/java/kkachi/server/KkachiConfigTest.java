@@ -248,7 +248,7 @@ class KkachiConfigTest {
                 c.pop3Port(), c.pop3Timeout(), c.maildirInfoSeparator(),
                 c.mynetworks(), c.queueDirectory(), c.minimalBackoffTime(), c.maximalBackoffTime(),
                 c.maximalQueueLifetime(), c.queueRunDelay(), c.smtpClientPort(), c.defaultProcessLimit(),
-                c.hopcountLimit());
+                c.hopcountLimit(), c.submissionPort(), c.smtpdTlsKeystore(), c.smtpdTlsKeystorePassword());
 
         assertThat(c.mydestination()).isEqualTo(List.of("kkachi.test"));
         assertThat(atRoot.loadUsers().users()).hasSize(3);
@@ -258,6 +258,10 @@ class KkachiConfigTest {
                 Duration.ofSeconds(4000), Duration.ofDays(5), Duration.ofSeconds(300), 10, 50));
         assertThat(c.queueDirectory()).isEqualTo(Path.of("./data/queue"));
         assertThat(c.smtpClientPort()).isEqualTo(25);
+        // v0.4: the example names the submission port; the keystore lines stay commented out.
+        assertThat(c.submissionPort()).isEqualTo(2587);
+        assertThat(c.smtpdTlsKeystore()).isEmpty();
+        assertThat(c.smtpdTlsKeystorePassword().isEmpty()).isTrue();
     }
 
     private static final String BASE = "mydestination = kkachi.test\n";
@@ -424,5 +428,120 @@ class KkachiConfigTest {
     @Test
     void queueDirectoryIsAPath(@TempDir Path d) throws IOException {
         assertThat(load(d, BASE + "queue_directory = ./q\n").queueDirectory()).isEqualTo(Path.of("./q"));
+    }
+
+    private static final String PASSWORD = "s3cret-pw";
+
+    @Test
+    void submissionDefaults(@TempDir Path d) throws IOException {
+        KkachiConfig c = load(d, BASE);
+
+        assertThat(c.submissionPort()).isEqualTo(2587);
+        assertThat(c.smtpdTlsKeystore()).isEmpty();
+        assertThat(c.smtpdTlsKeystorePassword().isEmpty()).isTrue();
+    }
+
+    @Test
+    void loadsKeystoreSettings(@TempDir Path d) throws IOException {
+        KkachiConfig c = load(d, BASE + "submission_port = 2600\nsmtpd_tls_keystore = ./data/tls/kkachi.p12\n"
+                + "smtpd_tls_keystore_password = " + PASSWORD + "\n");
+
+        assertThat(c.submissionPort()).isEqualTo(2600);
+        assertThat(c.smtpdTlsKeystore()).contains(Path.of("./data/tls/kkachi.p12"));
+        assertThat(c.smtpdTlsKeystorePassword()).isEqualTo(Secret.of(PASSWORD));
+        assertThat(c.toSubmissionSmtpConfig().port()).isEqualTo(2600);
+        assertThat(c.toSubmissionSmtpConfig()).isEqualTo(new SmtpConfig(c.myhostname(), c.inetInterfaces(),
+                2600, c.messageSizeLimit(), c.smtpdTimeout(), "kkachi.test"));
+    }
+
+    @Test
+    void submissionPortMustDiffer(@TempDir Path d) {
+        String tls = "smtpd_tls_keystore = ./k.p12\nsmtpd_tls_keystore_password = " + PASSWORD + "\n";
+        assertThatThrownBy(() -> load(d, BASE + tls + "smtpd_port = 2600\nsubmission_port = 2600\n"))
+                .isInstanceOf(ConfigException.class)
+                .hasMessageContaining("submission_port");
+        assertThatThrownBy(() -> load(d, BASE + tls + "smtpd_port = 2587\n"))
+                .isInstanceOf(ConfigException.class)
+                .hasMessageContaining("submission_port");
+        assertThatThrownBy(() -> load(d, BASE + tls + "pop3_port = 2600\nsubmission_port = 2600\n"))
+                .isInstanceOf(ConfigException.class)
+                .hasMessageContaining("submission_port");
+        for (String bad : List.of("-1", "65536", "abc")) {
+            assertThatThrownBy(() -> load(d, BASE + "submission_port = " + bad + "\n"))
+                    .as(bad)
+                    .isInstanceOf(ConfigException.class)
+                    .hasMessageContaining("submission_port");
+        }
+    }
+
+    @Test
+    void submissionPortIsNotCheckedWithoutKeystore(@TempDir Path d) throws IOException {
+        // Spec 6.2: a v0.3 file runs unchanged; without a keystore there is no submission port
+        assertThat(load(d, BASE + "smtpd_port = 2587\n").smtpdPort()).isEqualTo(2587);
+        assertThat(load(d, BASE + "pop3_port = 2587\n").pop3Port()).isEqualTo(2587);
+        assertThat(load(d, BASE + "smtpd_port = 2600\nsubmission_port = 2600\n").smtpdPort())
+                .isEqualTo(2600);
+    }
+
+    @Test
+    void submissionPortZeroMayRepeat(@TempDir Path d) throws IOException {
+        // 0 picks a free port each time (tests), so it never clashes.
+        KkachiConfig c = load(d, BASE + "smtpd_port = 0\npop3_port = 0\nsubmission_port = 0\n");
+        assertThat(c.submissionPort()).isZero();
+    }
+
+    @Test
+    void keystoreWithoutPasswordIsError(@TempDir Path d) {
+        assertThatThrownBy(() -> load(d, BASE + "smtpd_tls_keystore = ./k.p12\n"))
+                .isInstanceOf(ConfigException.class)
+                .hasMessageContaining("smtpd_tls_keystore_password");
+        assertThatThrownBy(() -> load(d, BASE + "smtpd_tls_keystore = ./k.p12\nsmtpd_tls_keystore_password =\n"))
+                .isInstanceOf(ConfigException.class)
+                .hasMessageContaining("smtpd_tls_keystore_password");
+    }
+
+    @Test
+    void passwordWithoutKeystoreIsError(@TempDir Path d) {
+        assertThatThrownBy(() -> load(d, BASE + "smtpd_tls_keystore_password = " + PASSWORD + "\n"))
+                .isInstanceOf(ConfigException.class)
+                .hasMessageContaining("smtpd_tls_keystore");
+    }
+
+    @Test
+    void toStringHidesKeystorePassword(@TempDir Path d) throws IOException {
+        KkachiConfig c = load(d, BASE + "smtpd_tls_keystore = ./k.p12\nsmtpd_tls_keystore_password = "
+                + PASSWORD + "\n");
+
+        assertThat(c.toString()).contains("smtpdTlsKeystorePassword=***").doesNotContain(PASSWORD);
+        assertThat(c.smtpdTlsKeystorePassword().toString()).isEqualTo("***");
+    }
+
+    @Test
+    void errorMessagesNeverContainPassword(@TempDir Path d) {
+        String pw = "smtpd_tls_keystore_password = " + PASSWORD + "\n";
+        List<String> bad = List.of(
+                BASE + pw,
+                BASE + pw + "smtpd_port = 2600\nsubmission_port = 2600\nsmtpd_tls_keystore = ./k.p12\n",
+                BASE + pw + "submission_port = 70000\nsmtpd_tls_keystore = ./k.p12\n",
+                BASE + pw + "smtpd_tls_keystore = ./k.p12\nunknown_key = 1\n",
+                BASE + pw + "smtpd_tls_keystore = ./k.p12\nsmtpd_tls_keystore_password = again\n");
+        for (String conf : bad) {
+            assertThatThrownBy(() -> load(d, conf))
+                    .as(conf)
+                    .isInstanceOf(ConfigException.class)
+                    .satisfies(e -> assertThat(e.getMessage()).doesNotContain(PASSWORD));
+        }
+    }
+
+    @Test
+    void secretBehaviour() {
+        Secret s = Secret.of("pw");
+        char[] copy = s.chars();
+        copy[0] = 'x';
+        assertThat(s.chars()).containsExactly('p', 'w');
+        assertThat(s).isEqualTo(Secret.of("pw")).hasSameHashCodeAs(Secret.of("pw")).isNotEqualTo(Secret.of("pW"));
+        assertThat(s.isEmpty()).isFalse();
+        assertThat(Secret.of("").isEmpty()).isTrue();
+        assertThat(s).hasToString("***");
     }
 }
