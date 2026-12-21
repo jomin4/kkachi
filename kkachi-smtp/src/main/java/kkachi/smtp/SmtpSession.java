@@ -130,7 +130,7 @@ final class SmtpSession implements Session {
         } catch (IOException e) {
             // client dropped or we were shut down: end quietly
         } finally {
-            closeSocket();
+            closeSocket(true); // the session's own thread: no write can be in progress
             onFinished.accept(this);
             LOG.info(() -> "[" + id + "] disconnect from " + peer + " commands=" + commandCount);
             finished.countDown();
@@ -769,7 +769,8 @@ final class SmtpSession implements Session {
                 send421Bounded();
             }
         } finally {
-            closeSocket();
+            // Without the lock a writer may be stuck holding the TLS record lock: abort instead
+            closeSocket(locked);
             if (locked) {
                 writeLock.unlock();
             }
@@ -781,7 +782,7 @@ final class SmtpSession implements Session {
         Thread watchdog = Thread.ofVirtual().name("smtp-" + id + "-shutdown").start(() -> {
             try {
                 Thread.sleep(SHUTDOWN_WRITE_MILLIS);
-                closeSocket();
+                closeSocket(false); // the 421 write is stuck holding the TLS record lock
             } catch (InterruptedException e) {
                 // the write finished in time
             }
@@ -798,20 +799,35 @@ final class SmtpSession implements Session {
         }
     }
 
-    private void closeSocket() {
+    /**
+     * Closes the connection. {@code graceful} closes the TLS socket first, which sends
+     * close_notify (RFC 8446 §6.1) and then closes the raw socket; only safe when no other
+     * thread can be blocked writing. The JDK's TLS close waits, without a timeout, for the
+     * record lock that a blocked write holds, so from another thread ({@code graceful} false)
+     * the raw socket is closed first: that aborts the TLS connection without close_notify and
+     * unblocks the writer with an IOException.
+     */
+    private void closeSocket(boolean graceful) {
         closed = true;
         Socket current = socket;
+        if (graceful) {
+            close(current);
+            if (current != rawSocket) {
+                close(rawSocket);
+            }
+        } else {
+            close(rawSocket);
+            if (current != rawSocket) {
+                close(current);
+            }
+        }
+    }
+
+    private void close(Socket s) {
         try {
-            current.close(); // a TLS socket sends close_notify, then closes the raw socket
+            s.close();
         } catch (IOException e) {
             LOG.log(Level.FINE, "[{0}] close failed: {1}", new Object[] {id, e});
-        }
-        if (current != rawSocket) {
-            try {
-                rawSocket.close();
-            } catch (IOException e) {
-                LOG.log(Level.FINE, "[{0}] close failed: {1}", new Object[] {id, e});
-            }
         }
     }
 

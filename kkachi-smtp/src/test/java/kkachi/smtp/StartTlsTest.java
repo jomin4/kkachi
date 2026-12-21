@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
@@ -193,6 +194,45 @@ class StartTlsTest {
                 Thread closer = Thread.ofPlatform().name("test-closer").start(f::close);
                 assertThat(c.readReply()).startsWith("421 4.3.2");
                 closer.join();
+            }
+        });
+    }
+
+    @Test
+    void shutdownDoesNotHangWhenATlsWriteBlocks() {
+        assertTimeoutPreemptively(LIMIT, () -> {
+            try (LogCapture log = new LogCapture();
+                    SmtpServerFixture f = SmtpServerFixture.startSubmission(mailRoot);
+                    SmtpTestClient c = f.connect()) {
+                upgrade(c);
+                c.send("EHLO c.test\r\n");
+                assertThat(c.readReply()).startsWith("250");
+                // Pipeline NOOPs without reading a reply: once the socket buffers are full the
+                // server's TLS write blocks while holding the TLS record lock
+                AtomicLong sent = new AtomicLong();
+                byte[] noops = "NOOP\r\n".repeat(1000).getBytes(StandardCharsets.US_ASCII);
+                Thread flooder = Thread.ofPlatform().daemon(true).name("test-flooder").start(() -> {
+                    try {
+                        while (true) {
+                            c.sendBytes(noops);
+                            sent.addAndGet(noops.length);
+                        }
+                    } catch (RuntimeException e) {
+                        // the server closed the connection
+                    }
+                });
+                long last = -1;
+                while (sent.get() != last) { // wait until both directions are stuck
+                    last = sent.get();
+                    Thread.sleep(500);
+                }
+                long start = System.nanoTime();
+                f.server().close();
+                Duration took = Duration.ofNanos(System.nanoTime() - start);
+                assertThat(took).as("server close time").isLessThan(Duration.ofMillis(2500));
+                assertThat(log.messages).anySatisfy(m -> assertThat(m).contains("disconnect from"));
+                assertThat(c.readUntilClosed()).as("server closed the connection").isNotNull();
+                flooder.join(5000);
             }
         });
     }
