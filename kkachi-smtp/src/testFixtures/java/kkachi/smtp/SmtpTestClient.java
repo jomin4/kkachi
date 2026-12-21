@@ -1,5 +1,6 @@
 package kkachi.smtp;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -8,13 +9,14 @@ import java.net.InetAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import javax.net.ssl.SSLSocket;
 
 /** A raw-socket SMTP client for tests. Reads time out after 5 seconds so tests never hang. */
 public final class SmtpTestClient implements AutoCloseable {
 
-    private final Socket socket;
-    private final InputStream in;
-    private final OutputStream out;
+    private Socket socket;
+    private InputStream in;
+    private OutputStream out;
 
     private SmtpTestClient(Socket socket) throws IOException {
         this.socket = socket;
@@ -30,6 +32,32 @@ public final class SmtpTestClient implements AutoCloseable {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    /**
+     * Starts client TLS on the same connection; call after the server's 220 to STARTTLS.
+     * Later sends and reads go over TLS. The server certificate is not checked (tests only).
+     */
+    public void upgradeToTls() {
+        try {
+            SSLSocket tls = (SSLSocket) TestTls.trustAllSocketFactory().createSocket(
+                    socket, socket.getInetAddress().getHostAddress(), socket.getPort(), true);
+            tls.setUseClientMode(true);
+            tls.startHandshake();
+            socket = tls;
+            in = tls.getInputStream();
+            out = tls.getOutputStream();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** The negotiated TLS protocol, such as {@code TLSv1.3}; only after {@link #upgradeToTls()}. */
+    public String tlsProtocol() {
+        if (!(socket instanceof SSLSocket tls)) {
+            throw new IllegalStateException("TLS is not active");
+        }
+        return tls.getSession().getProtocol();
     }
 
     /** Writes the text as US-ASCII bytes, exactly as given. */
@@ -74,6 +102,27 @@ public final class SmtpTestClient implements AutoCloseable {
             return false;
         } catch (IOException e) {
             return true;
+        }
+    }
+
+    /**
+     * Reads until the server closes the connection (end-of-stream or reset) and returns the
+     * bytes that came before the close, or null if the connection is still open at the timeout.
+     */
+    public byte[] readUntilClosed() {
+        ByteArrayOutputStream seen = new ByteArrayOutputStream();
+        try {
+            while (true) {
+                int b = in.read();
+                if (b < 0) {
+                    return seen.toByteArray();
+                }
+                seen.write(b);
+            }
+        } catch (SocketTimeoutException e) {
+            return null;
+        } catch (IOException e) {
+            return seen.toByteArray(); // reset by the server also means closed
         }
     }
 

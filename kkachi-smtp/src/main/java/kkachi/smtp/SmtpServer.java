@@ -2,6 +2,7 @@ package kkachi.smtp;
 
 import java.io.IOException;
 import java.net.ServerSocket;
+import java.util.Objects;
 import java.util.logging.Logger;
 import kkachi.common.net.TcpServer;
 import kkachi.store.MailStore;
@@ -17,11 +18,23 @@ public final class SmtpServer implements AutoCloseable {
     private final SmtpConfig config;
     private final TcpServer tcp;
 
+    /** The MTA port (spec section 7.6): no STARTTLS, no AUTH, exactly as in v0.3. */
     public SmtpServer(SmtpConfig config, RecipientPolicy policy, MailStore store) {
+        this(config, policy, store, null, "smtp");
+    }
+
+    /** The submission port (RFC 6409; spec section 7.1): STARTTLS, then AUTH. */
+    public SmtpServer(SmtpConfig config, RecipientPolicy policy, MailStore store,
+            SubmissionConfig submission) {
+        this(config, policy, store, Objects.requireNonNull(submission, "submission"), "submission");
+    }
+
+    private SmtpServer(SmtpConfig config, RecipientPolicy policy, MailStore store,
+            SubmissionConfig submission, String name) {
         this.config = config;
-        this.tcp = new TcpServer("smtp", "c", LOG,
+        this.tcp = new TcpServer(name, "c", LOG,
                 (socket, id, onFinished) ->
-                        new SmtpSession(socket, id, config, policy, store, onFinished));
+                        new SmtpSession(socket, id, config, policy, store, submission, onFinished));
     }
 
     /** Binds the listener and runs the accept loop on a virtual thread; returns at once. */

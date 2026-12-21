@@ -2,6 +2,7 @@ package kkachi.smtp;
 
 import java.io.BufferedInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.ZonedDateTime;
 import java.io.OutputStream;
@@ -19,6 +20,8 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import javax.net.ssl.SSLSession;
+import javax.net.ssl.SSLSocket;
 import kkachi.common.MailAddress;
 import kkachi.common.QueueIds;
 import kkachi.common.net.CommandLineReader;
@@ -40,11 +43,19 @@ final class SmtpSession implements Session {
     /** RFC 5321 §4.5.3.1.4: command line is at most 512 octets including CRLF. */
     private static final int MAX_COMMAND_LINE = 512;
 
-    private final Socket socket;
+    /** The accepted TCP connection; peer address and port always come from here. */
+    private final Socket rawSocket;
+    /**
+     * The socket replies are written to: {@link #rawSocket} until STARTTLS succeeds, then the
+     * TLS socket layered over it. Volatile because {@link #shutdown()} runs on another thread.
+     */
+    private volatile Socket socket;
     private final String id;
     private final SmtpConfig config;
     private final RecipientPolicy policy;
     private final MailStore store;
+    /** Null on the MTA port; set on the submission port (spec section 7.1). */
+    private final SubmissionConfig submission;
     private final Consumer<Session> onFinished;
     private final String peer;
     private final ReentrantLock writeLock = new ReentrantLock();
@@ -57,15 +68,29 @@ final class SmtpSession implements Session {
     /** True when the greeting command was EHLO (ESMTP), false for HELO (SMTP). */
     private boolean extended;
     private final Transaction tx = new Transaction();
-    private CommandLineReader reader;
+    /** True once STARTTLS has completed its handshake (RFC 3207 §4.2). */
+    private boolean tls;
+    /** Reads commands from {@link #socket}; replaced when STARTTLS succeeds. */
+    private volatile CommandLineReader reader;
+    /** The buffer under {@link #reader}, to count bytes pipelined after STARTTLS. */
+    private CountingBufferedInputStream buffered;
 
+    /** An MTA-port session (no STARTTLS, no AUTH). */
     SmtpSession(Socket socket, String id, SmtpConfig config, RecipientPolicy policy,
             MailStore store, Consumer<Session> onFinished) {
+        this(socket, id, config, policy, store, null, onFinished);
+    }
+
+    /** @param submission null for the MTA port, or the submission settings (spec section 7.1) */
+    SmtpSession(Socket socket, String id, SmtpConfig config, RecipientPolicy policy,
+            MailStore store, SubmissionConfig submission, Consumer<Session> onFinished) {
+        this.rawSocket = socket;
         this.socket = socket;
         this.id = id;
         this.config = config;
         this.policy = policy;
         this.store = store;
+        this.submission = submission;
         this.onFinished = onFinished;
         this.peer = describePeer(socket);
     }
@@ -79,12 +104,11 @@ final class SmtpSession implements Session {
     public void run() {
         LOG.info(() -> "[" + id + "] connect from " + peer);
         try {
-            socket.setSoTimeout((int) config.timeout().toMillis());
-            reader = new CommandLineReader(
-                    new BufferedInputStream(socket.getInputStream()), MAX_COMMAND_LINE);
+            rawSocket.setSoTimeout((int) config.timeout().toMillis());
+            openReader(rawSocket);
             // RFC 5321 §4.2, §3.1: 220 greeting on connect
             send(Reply.of(220, null, config.hostname() + " ESMTP Kkachi"));
-            converse(reader);
+            converse();
         } catch (IOException e) {
             // client dropped or we were shut down: end quietly
         } finally {
@@ -104,7 +128,13 @@ final class SmtpSession implements Session {
         finished.await(deadlineNanos - System.nanoTime(), TimeUnit.NANOSECONDS);
     }
 
-    private void converse(CommandLineReader reader) throws IOException {
+    /** Builds the command reader over the given socket's input. */
+    private void openReader(Socket over) throws IOException {
+        buffered = new CountingBufferedInputStream(over.getInputStream());
+        reader = new CommandLineReader(buffered, MAX_COMMAND_LINE);
+    }
+
+    private void converse() throws IOException {
         while (true) {
             Optional<String> line;
             try {
@@ -153,8 +183,11 @@ final class SmtpSession implements Session {
             case "VRFY" -> send(Reply.of(252, "2.0.0", "Cannot VRFY user"));
             // RFC 5321 §4.1.1.8: HELP; 214 help message
             case "HELP" -> send(Reply.of(214, "2.0.0", "https://www.rfc-editor.org/rfc/rfc5321"));
+            case "STARTTLS" -> {
+                return startTls(arg);
+            }
             // RFC 5321 §4.2.4: 502 for recognized but unimplemented commands
-            case "EXPN", "STARTTLS", "AUTH", "BDAT", "ETRN" -> send(notImplemented());
+            case "EXPN", "AUTH", "BDAT", "ETRN" -> send(notImplemented());
             case "MAIL" -> send(mail(arg));
             case "RCPT" -> send(rcpt(arg));
             case "DATA" -> {
@@ -163,6 +196,77 @@ final class SmtpSession implements Session {
             // RFC 5321 §4.2.4: 500 for unrecognized commands
             default -> send(Reply.of(500, "5.5.2", "Command unrecognized"));
         }
+        return true;
+    }
+
+    /**
+     * STARTTLS (RFC 3207; spec section 7.3); returns false when the session should end.
+     * The checks follow the order of the spec table.
+     */
+    private boolean startTls(String arg) throws IOException {
+        if (submission == null) {
+            // spec section 7.6: the MTA port answers exactly as in v0.3
+            send(notImplemented());
+            return true;
+        }
+        if (clientName == null || !extended) {
+            // RFC 3207 §4: STARTTLS is an ESMTP extension, so it needs EHLO; RFC 5321 §4.2.4 503
+            send(outOfSequence("need EHLO first"));
+            return true;
+        }
+        if (!arg.isEmpty()) {
+            // RFC 3207 §4: STARTTLS takes no parameters; 501 syntax error
+            send(Reply.of(501, "5.5.4", "Syntax: STARTTLS"));
+            return true;
+        }
+        if (tls) {
+            // RFC 3207 §4.2: STARTTLS is not offered again once TLS is active; 503
+            send(outOfSequence("TLS already active"));
+            return true;
+        }
+        // Hold the write lock through the handshake: a shutdown meanwhile cannot write a 421
+        // into the handshake; it waits briefly, then closes the raw socket, which ends it.
+        writeLock.lock();
+        try {
+            // RFC 3207 §4: 220 Ready to start TLS
+            send(Reply.of(220, "2.0.0", "Ready to start TLS"));
+            if (closed) {
+                return false;
+            }
+            // RFC 3207 §6: whatever the client sent after STARTTLS was sent in plain text before
+            // TLS; it must not be read as if it came over TLS (command injection), so drop it.
+            int pending = buffered.buffered();
+            if (pending > 0) {
+                LOG.warning(() -> "[" + id + "] discarded " + pending + " bytes sent before TLS");
+            }
+            SSLSocket tlsSocket;
+            try {
+                tlsSocket = (SSLSocket) submission.tls().getSocketFactory().createSocket(
+                        rawSocket, rawSocket.getInetAddress().getHostAddress(), rawSocket.getPort(), true);
+                tlsSocket.setUseClientMode(false);
+                // RFC 8996, RFC 8314 §4.1: TLS 1.2 or later only
+                tlsSocket.setEnabledProtocols(new String[] {"TLSv1.3", "TLSv1.2"});
+                // spec section 6.4: the handshake must also finish within smtpd_timeout
+                tlsSocket.setSoTimeout((int) config.timeout().toMillis());
+                tlsSocket.startHandshake();
+            } catch (IOException e) {
+                // spec section 6.4: no plain-text reply can be sent on a broken TLS start; close
+                LOG.info(() -> "[" + id + "] tls handshake failed: " + e.getMessage());
+                return false;
+            }
+            socket = tlsSocket;
+            openReader(tlsSocket);
+        } finally {
+            writeLock.unlock();
+        }
+        // RFC 3207 §4.2: forget everything learned before TLS; the client starts again with EHLO
+        tls = true;
+        clientName = null;
+        extended = false;
+        tx.reset();
+        SSLSession session = ((SSLSocket) socket).getSession();
+        LOG.info(() -> "[" + id + "] tls established: " + session.getProtocol() + " "
+                + session.getCipherSuite());
         return true;
     }
 
@@ -284,7 +388,7 @@ final class SmtpSession implements Session {
             // RFC 1870 §6: 552 message size exceeds fixed maximum
             return Reply.of(552, "5.3.4", "Message size exceeds fixed limit");
         }
-        String ip = socket.getRemoteSocketAddress() instanceof InetSocketAddress a
+        String ip = rawSocket.getRemoteSocketAddress() instanceof InetSocketAddress a
                 ? a.getAddress().getHostAddress() : "unknown";
         ZonedDateTime now = ZonedDateTime.now();
         List<RecipientCopy> copies = new ArrayList<>();
@@ -313,7 +417,7 @@ final class SmtpSession implements Session {
 
     /** The peer address, or null when the socket has no IP address; null is never trusted. */
     private InetAddress clientAddress() {
-        return socket.getRemoteSocketAddress() instanceof InetSocketAddress a ? a.getAddress() : null;
+        return rawSocket.getRemoteSocketAddress() instanceof InetSocketAddress a ? a.getAddress() : null;
     }
 
     /** EHLO / HELO (RFC 5321 §4.1.1.1). The argument ends up in a header, so it must be plain. */
@@ -331,11 +435,24 @@ final class SmtpSession implements Session {
         }
         // RFC 5321 §4.1.1.1, §4.1.4; extensions: RFC 1870 SIZE, RFC 6152 8BITMIME,
         // RFC 2034 ENHANCEDSTATUSCODES; multi-line format per §4.2.1
-        return Reply.multiline(250, List.of(
+        List<String> lines = new ArrayList<>(List.of(
                 config.hostname(),
                 "SIZE " + config.messageSizeLimit(),
-                "8BITMIME",
-                "ENHANCEDSTATUSCODES"));
+                "8BITMIME"));
+        // Submission keywords go before ENHANCEDSTATUSCODES, as in Postfix, so the MTA port's
+        // last line stays the same as in v0.3.
+        if (submission != null) {
+            if (tls) {
+                // RFC 4954 §3: AUTH and its mechanisms; RFC 8314 §4.1: offered only over TLS.
+                // RFC 3207 §4.2: STARTTLS is not offered after TLS.
+                lines.add("AUTH PLAIN LOGIN");
+            } else {
+                // RFC 3207 §4: STARTTLS keyword; RFC 4954 §4: AUTH may be hidden before TLS
+                lines.add("STARTTLS");
+            }
+        }
+        lines.add("ENHANCEDSTATUSCODES");
+        return Reply.multiline(250, lines);
     }
 
     private static boolean isPlainArgument(String arg) {
@@ -420,10 +537,34 @@ final class SmtpSession implements Session {
 
     private void closeSocket() {
         closed = true;
+        Socket current = socket;
         try {
-            socket.close();
+            current.close(); // a TLS socket sends close_notify, then closes the raw socket
         } catch (IOException e) {
             LOG.log(Level.FINE, "[{0}] close failed: {1}", new Object[] {id, e});
+        }
+        if (current != rawSocket) {
+            try {
+                rawSocket.close();
+            } catch (IOException e) {
+                LOG.log(Level.FINE, "[{0}] close failed: {1}", new Object[] {id, e});
+            }
+        }
+    }
+
+    /** A {@link BufferedInputStream} that tells how many bytes it holds but has not handed out. */
+    private static final class CountingBufferedInputStream extends BufferedInputStream {
+        CountingBufferedInputStream(InputStream in) {
+            super(in);
+        }
+
+        /**
+         * Bytes already read from the socket and still in the buffer. Unlike {@link #available()}
+         * this leaves out bytes still waiting in the socket, such as a TLS ClientHello sent
+         * after our 220.
+         */
+        synchronized int buffered() {
+            return count - pos;
         }
     }
 
