@@ -394,6 +394,7 @@ docker compose -f docker/compose.yaml -f docker/compose.thunderbird.yaml up -d -
 | 계정 | 항목 | 값 |
 |---|---|---|
 | alice | 보내는 서버 | SMTP, `127.0.0.1`, 포트 `12587`, 연결 보안 STARTTLS, 인증 방식 일반 비밀번호 |
+| alice | 받는 서버 | POP3, `127.0.0.1`, 포트 `11110`, 연결 보안 없음, 인증 방식 일반 비밀번호 |
 | alice | 사용자 이름 · 비밀번호 | `alice@a.test` / `alice-pw` |
 | bob | 받는 서버 | POP3, `127.0.0.1`, 포트 `11111`, 연결 보안 없음, 인증 방식 일반 비밀번호 |
 | bob | 사용자 이름 · 비밀번호 | `bob@b.test` / `bob-pw` |
