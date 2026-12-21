@@ -121,6 +121,8 @@ v0.2 에서 결정됨 → [v0.2 설계 문서](superpowers/specs/2026-12-18-v0.2
 
 v0.3 에서 결정됨 (큐 저장 방식, DNS 조회, 배포 형태) → [v0.3 설계 문서](superpowers/specs/2026-12-18-v0.3-queue-relay-design.md)
 
+v0.4 에서 결정됨 (인증서는 `keytool`, 같은 smtpd 를 제출 설정으로 한 번 더 띄우는 구조, 로그인한 본인 주소로만 보내기) → [v0.4 설계 문서](superpowers/specs/2026-12-20-v0.4-submission-auth-tls-design.md)
+
 ## 9. 성공의 모습
 
 - README 의 구성도에 있는 박스가 모두 실제 코드 모듈과 1:1 로 대응한다.
