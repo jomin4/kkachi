@@ -528,9 +528,40 @@ final class SmtpSession implements Session {
             // RFC 1870 §6: 552 declared size exceeds the fixed maximum
             return Reply.of(552, "5.3.4", "Message size exceeds fixed limit");
         }
+        if (submission != null) {
+            Reply refused = checkSender(args.reversePath());
+            if (refused != null) {
+                return refused;
+            }
+        }
         tx.begin(args.reversePath(), args.body());
         // RFC 5321 §4.1.1.2: 250 OK
         return Reply.of(250, "2.1.0", "Ok");
+    }
+
+    /**
+     * Submission port sender rules (v0.4 spec 7.5): log in first, then send only as yourself.
+     * Returns null when the sender is allowed.
+     */
+    private Reply checkSender(String reversePath) {
+        if (authenticated == null) {
+            // RFC 4954 §6, RFC 6409 §4.3: 530 authentication required (mynetworks is not consulted)
+            return Reply.of(530, "5.7.0", "Authentication required");
+        }
+        if (reversePath.isEmpty()) {
+            return null; // RFC 5321 §4.5.5: the null sender is allowed (bounces, auto-replies)
+        }
+        boolean owned;
+        try {
+            owned = MailAddress.parse(reversePath).key().equals(authenticated.key());
+        } catch (AddressSyntaxException e) {
+            owned = false; // PathParser already accepted it, so this does not happen
+        }
+        if (!owned) {
+            // RFC 5321 §4.2.2: 553 mailbox name not allowed (Postfix reject_sender_login_mismatch wording)
+            return Reply.of(553, "5.7.1", "<" + reversePath + ">: Sender address rejected: not owned by user");
+        }
+        return null;
     }
 
     /** RCPT TO (RFC 5321 §4.1.1.3); the policy decides acceptance (spec section 8.4). */
@@ -552,7 +583,7 @@ final class SmtpSession implements Session {
             // RFC 5321 §4.2.3: 501 syntax error in parameters
             return Reply.of(501, "5.1.3", "Bad recipient address syntax");
         }
-        Reply reply = policy.check(rcpt, tx.acceptedCount(), clientAddress());
+        Reply reply = policy.check(rcpt, tx.acceptedCount(), clientAddress(), authenticated != null);
         if (reply.code() == 250) {
             tx.addRecipient(rcpt);
         } else {
@@ -615,15 +646,17 @@ final class SmtpSession implements Session {
         }
         String ip = clientIp();
         ZonedDateTime now = ZonedDateTime.now();
+        // RFC 3848: ESMTP / ESMTPS / ESMTPSA / SMTP; the login name is not written (spec 7.7)
+        String with = ReceivedHeader.withKeyword(extended, tls, authenticated != null);
         List<RecipientCopy> copies = new ArrayList<>();
         for (MailAddress rcpt : tx.recipients()) {
-            String header = ReceivedHeader.build(clientName, ip, config.hostname(), extended,
+            String header = ReceivedHeader.build(clientName, ip, config.hostname(), with,
                     queueId, rcpt, now);
             copies.add(new RecipientCopy(rcpt, header.getBytes(StandardCharsets.US_ASCII)));
         }
         try {
             // RFC 5321 §4.4: one Received header without "for" is shared by relayed recipients
-            byte[] shared = ReceivedHeader.build(clientName, ip, config.hostname(), extended,
+            byte[] shared = ReceivedHeader.build(clientName, ip, config.hostname(), with,
                     queueId, null, now).getBytes(StandardCharsets.US_ASCII);
             store.deliver(new Delivery(tx.reversePath(), copies, body.content(), id,
                     queueId, shared, tx.bodyType()));

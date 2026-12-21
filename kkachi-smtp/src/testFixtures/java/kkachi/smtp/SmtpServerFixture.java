@@ -74,7 +74,13 @@ public final class SmtpServerFixture implements AutoCloseable {
 
     public static SmtpServerFixture startSubmission(SmtpConfig config, MailStore store,
             SubmissionConfig submission) {
-        return launch(new SmtpServer(config, policy(config, List.of()), store, submission));
+        return startSubmission(config, store, submission, List.of());
+    }
+
+    /** A submission port whose policy also has {@code mynetworks} (it must not bypass AUTH, spec 7.5). */
+    public static SmtpServerFixture startSubmission(SmtpConfig config, MailStore store,
+            SubmissionConfig submission, List<Cidr> mynetworks) {
+        return launch(new SmtpServer(config, policy(config, mynetworks), store, submission));
     }
 
     public static SmtpServerFixture start(Path mailRoot) {
