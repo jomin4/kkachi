@@ -1,8 +1,10 @@
 # Docker two-domain test (spec 11): two Kkachi servers, a.test and b.test, send mail to each other
 # through a fake DNS. The network is internal (no route to the internet) and the DNS knows only .test.
 #
-#   ./gradlew dockerTest                                  automatic: the five checks, then clean up
+#   ./gradlew dockerTest                                  automatic: the seven checks, then clean up
 #   docker compose -f docker/compose.yaml up -d --build dns a b      manual (see README "빠른 시작")
+#   docker compose -f docker/compose.yaml -f docker/compose.thunderbird.yaml up -d --build dns a b
+#                                                         manual check with Thunderbird (ports on 127.0.0.1 only)
 #
 # Needs kkachi-server/build/libs/kkachi-server.jar first (./gradlew :kkachi-server:jar).
 name: kkachi-docker-test
