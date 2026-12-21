@@ -287,6 +287,45 @@ class SmtpAuthTest {
     }
 
     @Test
+    void lineAfterAnAbortedAuthIsMaskedInLog() {
+        String pipelined = b64("alice-pw");
+        try (LogCapture log = new LogCapture(); SmtpServerFixture f = start();
+                SmtpTestClient c = f.connect()) {
+            tlsSession(c);
+            // the AUTH ends at once with 501, so the pipelined exchange line is read as a command
+            c.send("AUTH PLAIN !!!\r\n" + pipelined + "\r\n");
+            assertThat(c.readReply()).isEqualTo("501 5.5.2 Cannot decode response\r\n");
+            assertThat(c.readReply()).isEqualTo("500 5.5.2 Command unrecognized\r\n");
+            // the same after an exchange line that is too long
+            c.send("AUTH PLAIN\r\n");
+            assertThat(c.readReply()).isEqualTo("334 \r\n");
+            c.send("A".repeat(13000) + "\r\n" + pipelined + "\r\n");
+            assertThat(c.readReply()).isEqualTo("500 5.5.6 Authentication Exchange line is too long\r\n");
+            assertThat(c.readReply()).isEqualTo("500 5.5.2 Command unrecognized\r\n");
+            c.send("NOOP\r\n");
+            assertThat(c.readReply()).isEqualTo("250 2.0.0 Ok\r\n");
+            c.send("QUIT\r\n");
+            c.readReply();
+            List<String> messages = List.copyOf(log.messages);
+            assertThat(messages).noneSatisfy(m -> assertThat(m).contains(pipelined));
+            assertThat(messages).anySatisfy(m -> assertThat(m).endsWith("< NOOP"));
+        }
+    }
+
+    @Test
+    void mtaPortStillLogsUnknownCommands() {
+        try (LogCapture log = new LogCapture();
+                SmtpServerFixture f = SmtpServerFixture.start(mailRoot); SmtpTestClient c = f.connect()) {
+            c.readReply();
+            c.send("XYZZY plugh\r\n");
+            assertThat(c.readReply()).isEqualTo("500 5.5.2 Command unrecognized\r\n");
+            c.send("QUIT\r\n");
+            c.readReply();
+            assertThat(List.copyOf(log.messages)).anySatisfy(m -> assertThat(m).endsWith("< XYZZY plugh"));
+        }
+    }
+
+    @Test
     void secondAuthIs503() {
         try (SmtpServerFixture f = start(); SmtpTestClient c = f.connect()) {
             tlsSession(c);

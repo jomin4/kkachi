@@ -18,6 +18,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
@@ -179,7 +180,7 @@ final class SmtpSession implements Session {
                 continue;
             }
             commandCount++;
-            LOG.info(() -> "[" + id + "] < " + escapeControls(maskAuth(text)));
+            LOG.info(() -> "[" + id + "] < " + escapeControls(logged(text)));
             if (!dispatch(text)) {
                 return;
             }
@@ -555,7 +556,7 @@ final class SmtpSession implements Session {
         try {
             owned = MailAddress.parse(reversePath).key().equals(authenticated.key());
         } catch (AddressSyntaxException e) {
-            owned = false; // PathParser already accepted it, so this does not happen
+            owned = false; // defensive: PathParser accepted it; if parsing fails, fail closed (not owned)
         }
         if (!owned) {
             // RFC 5321 §4.2.2: 553 mailbox name not allowed (Postfix reject_sender_login_mismatch wording)
@@ -851,6 +852,26 @@ final class SmtpSession implements Session {
     private static String verbOf(String text) {
         int space = text.indexOf(' ');
         return (space < 0 ? text : text.substring(0, space)).toUpperCase(Locale.ROOT);
+    }
+
+    /** The command verbs {@link #dispatch(String)} knows. */
+    private static final Set<String> KNOWN_VERBS = Set.of("EHLO", "HELO", "RSET", "NOOP", "QUIT",
+            "VRFY", "HELP", "STARTTLS", "AUTH", "EXPN", "BDAT", "ETRN", "MAIL", "RCPT", "DATA");
+
+    /**
+     * A command line as it is logged. AUTH lines are masked ({@link #maskAuth(String)}). On the
+     * submission port any other line with an unknown verb is logged as {@code ***}: when an AUTH
+     * exchange ends early (501 or 500 5.5.6, RFC 4954 §4), a pipelined exchange line is read as
+     * a command, and it may be a base64 password (spec section 8). The MTA port logs as in v0.3.
+     */
+    private String logged(String text) {
+        if (AUTH_LINE.matcher(text).matches()) {
+            return maskAuth(text);
+        }
+        if (submission != null && !KNOWN_VERBS.contains(verbOf(text))) {
+            return "***";
+        }
+        return text;
     }
 
     /**
