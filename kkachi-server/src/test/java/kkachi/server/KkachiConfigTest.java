@@ -456,10 +456,14 @@ class KkachiConfigTest {
 
     @Test
     void submissionPortMustDiffer(@TempDir Path d) {
-        assertThatThrownBy(() -> load(d, BASE + "smtpd_port = 2600\nsubmission_port = 2600\n"))
+        String tls = "smtpd_tls_keystore = ./k.p12\nsmtpd_tls_keystore_password = " + PASSWORD + "\n";
+        assertThatThrownBy(() -> load(d, BASE + tls + "smtpd_port = 2600\nsubmission_port = 2600\n"))
                 .isInstanceOf(ConfigException.class)
                 .hasMessageContaining("submission_port");
-        assertThatThrownBy(() -> load(d, BASE + "pop3_port = 2600\nsubmission_port = 2600\n"))
+        assertThatThrownBy(() -> load(d, BASE + tls + "smtpd_port = 2587\n"))
+                .isInstanceOf(ConfigException.class)
+                .hasMessageContaining("submission_port");
+        assertThatThrownBy(() -> load(d, BASE + tls + "pop3_port = 2600\nsubmission_port = 2600\n"))
                 .isInstanceOf(ConfigException.class)
                 .hasMessageContaining("submission_port");
         for (String bad : List.of("-1", "65536", "abc")) {
@@ -468,6 +472,15 @@ class KkachiConfigTest {
                     .isInstanceOf(ConfigException.class)
                     .hasMessageContaining("submission_port");
         }
+    }
+
+    @Test
+    void submissionPortIsNotCheckedWithoutKeystore(@TempDir Path d) throws IOException {
+        // Spec 6.2: a v0.3 file runs unchanged; without a keystore there is no submission port
+        assertThat(load(d, BASE + "smtpd_port = 2587\n").smtpdPort()).isEqualTo(2587);
+        assertThat(load(d, BASE + "pop3_port = 2587\n").pop3Port()).isEqualTo(2587);
+        assertThat(load(d, BASE + "smtpd_port = 2600\nsubmission_port = 2600\n").smtpdPort())
+                .isEqualTo(2600);
     }
 
     @Test

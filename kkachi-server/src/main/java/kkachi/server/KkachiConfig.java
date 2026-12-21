@@ -133,14 +133,16 @@ public record KkachiConfig(
         }
         // RFC 6409 §3.1 names port 587; 2587 needs no admin rights. 0 picks a free port (tests).
         int submissionPort = (int) number(name, p, "submission_port", 2587, 0, 65535);
-        if (submissionPort != 0 && submissionPort == smtpdPort) {
-            throw error(name, "submission_port", "must differ from smtpd_port");
-        }
-        if (submissionPort != 0 && submissionPort == pop3Port) {
-            throw error(name, "submission_port", "must differ from pop3_port");
-        }
         // Spec 6.2: no keystore means no submission port; the file itself is read by TlsContexts at start.
         String keystore = p.getProperty("smtpd_tls_keystore", "");
+        // Spec 6.2: a v0.3 file runs unchanged, so the port clash only matters when submission is on.
+        boolean submissionOn = !keystore.isEmpty();
+        if (submissionOn && submissionPort != 0 && submissionPort == smtpdPort) {
+            throw error(name, "submission_port", "must differ from smtpd_port");
+        }
+        if (submissionOn && submissionPort != 0 && submissionPort == pop3Port) {
+            throw error(name, "submission_port", "must differ from pop3_port");
+        }
         Secret keystorePassword = Secret.of(p.getProperty("smtpd_tls_keystore_password", ""));
         if (!keystore.isEmpty() && keystorePassword.isEmpty()) {
             throw error(name, "smtpd_tls_keystore_password", "required when smtpd_tls_keystore is set");

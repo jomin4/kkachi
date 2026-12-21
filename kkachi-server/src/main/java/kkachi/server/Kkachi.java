@@ -141,7 +141,8 @@ public final class Kkachi implements AutoCloseable {
                 + " users=" + users.users().size());
         if (!config.inetInterfaces().isLoopbackAddress()) {
             LOG.warning(": inet_interfaces is not loopback: reachable from other machines;"
-                    + " open-relay rules still apply (other domains only from mynetworks)");
+                    + " open-relay rules still apply (other domains only from mynetworks"
+                    + " or after AUTH on the submission port)");
         }
         return new Kkachi(smtp, submission, pop3, qmgr);
     }
