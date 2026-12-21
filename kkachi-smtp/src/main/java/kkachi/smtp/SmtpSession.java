@@ -3,6 +3,8 @@ package kkachi.smtp;
 import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.CharBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.time.ZonedDateTime;
 import java.io.OutputStream;
@@ -11,6 +13,8 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -22,6 +26,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.net.ssl.SSLSession;
 import javax.net.ssl.SSLSocket;
+import kkachi.common.AddressSyntaxException;
 import kkachi.common.MailAddress;
 import kkachi.common.QueueIds;
 import kkachi.common.net.CommandLineReader;
@@ -42,6 +47,13 @@ final class SmtpSession implements Session {
     private static final long SHUTDOWN_WRITE_MILLIS = 1000;
     /** RFC 5321 §4.5.3.1.4: command line is at most 512 octets including CRLF. */
     private static final int MAX_COMMAND_LINE = 512;
+    /** RFC 4954 §4: AUTH command lines and AUTH exchange lines may be up to 12288 octets. */
+    private static final int MAX_AUTH_LINE = 12288;
+    /** Spec section 7.4: the third failed AUTH on one connection closes it. */
+    private static final int MAX_AUTH_FAILURES = 3;
+    /** RFC 4954 §4: the LOGIN mechanism's challenges, base64 of "Username:" and "Password:". */
+    private static final String LOGIN_USERNAME = "VXNlcm5hbWU6";
+    private static final String LOGIN_PASSWORD = "UGFzc3dvcmQ6";
 
     /** The accepted TCP connection; peer address and port always come from here. */
     private final Socket rawSocket;
@@ -74,6 +86,10 @@ final class SmtpSession implements Session {
     private volatile CommandLineReader reader;
     /** The buffer under {@link #reader}, to count bytes pipelined after STARTTLS. */
     private CountingBufferedInputStream buffered;
+    /** The address AUTH logged in as, or null before a successful AUTH (RFC 4954 §4). */
+    private MailAddress authenticated;
+    /** Failed AUTH attempts on this connection (spec section 7.4). */
+    private int authFailures;
 
     /** An MTA-port session (no STARTTLS, no AUTH). */
     SmtpSession(Socket socket, String id, SmtpConfig config, RecipientPolicy policy,
@@ -131,7 +147,9 @@ final class SmtpSession implements Session {
     /** Builds the command reader over the given socket's input. */
     private void openReader(Socket over) throws IOException {
         buffered = new CountingBufferedInputStream(over.getInputStream());
-        reader = new CommandLineReader(buffered, MAX_COMMAND_LINE);
+        // The MTA port keeps the v0.3 limit. The submission port reads up to the AUTH limit and
+        // checks the length of other commands after seeing the verb (RFC 4954 §4).
+        reader = new CommandLineReader(buffered, submission == null ? MAX_COMMAND_LINE : MAX_AUTH_LINE);
     }
 
     private void converse() throws IOException {
@@ -151,9 +169,15 @@ final class SmtpSession implements Session {
             if (line.isEmpty()) {
                 return; // EOF
             }
-            commandCount++;
             String text = line.get();
-            LOG.info(() -> "[" + id + "] < " + escapeControls(text));
+            if (submission != null && !verbOf(text).equals("AUTH")
+                    && text.length() > MAX_COMMAND_LINE - 2) {
+                // RFC 5321 §4.5.3.1.4, §4.2.4: only AUTH may be longer (RFC 4954 §4); 500 5.5.2
+                send(Reply.of(500, "5.5.2", "Line too long"));
+                continue;
+            }
+            commandCount++;
+            LOG.info(() -> "[" + id + "] < " + escapeControls(maskAuth(text)));
             if (!dispatch(text)) {
                 return;
             }
@@ -163,7 +187,7 @@ final class SmtpSession implements Session {
     /** Handles one command line; returns false when the session should end. */
     private boolean dispatch(String text) throws IOException {
         int space = text.indexOf(' ');
-        String verb = (space < 0 ? text : text.substring(0, space)).toUpperCase(Locale.ROOT);
+        String verb = verbOf(text);
         String arg = space < 0 ? "" : text.substring(space + 1).trim();
         switch (verb) {
             case "EHLO", "HELO" -> send(greet(verb.equals("EHLO"), arg));
@@ -186,8 +210,11 @@ final class SmtpSession implements Session {
             case "STARTTLS" -> {
                 return startTls(arg);
             }
+            case "AUTH" -> {
+                return auth(arg);
+            }
             // RFC 5321 §4.2.4: 502 for recognized but unimplemented commands
-            case "EXPN", "AUTH", "BDAT", "ETRN" -> send(notImplemented());
+            case "EXPN", "BDAT", "ETRN" -> send(notImplemented());
             case "MAIL" -> send(mail(arg));
             case "RCPT" -> send(rcpt(arg));
             case "DATA" -> {
@@ -259,15 +286,211 @@ final class SmtpSession implements Session {
         } finally {
             writeLock.unlock();
         }
-        // RFC 3207 §4.2: forget everything learned before TLS; the client starts again with EHLO
+        // RFC 3207 §4.2: forget everything learned before TLS, including any authentication;
+        // the client starts again with EHLO
         tls = true;
         clientName = null;
         extended = false;
         tx.reset();
+        authenticated = null;
+        authFailures = 0;
         SSLSession session = ((SSLSocket) socket).getSession();
         LOG.info(() -> "[" + id + "] tls established: " + session.getProtocol() + " "
                 + session.getCipherSuite());
         return true;
+    }
+
+    /**
+     * AUTH (RFC 4954; spec section 7.4); returns false when the session should end.
+     * The checks follow the order of the spec table, except that a transaction in progress is
+     * checked before "already authenticated" so that its own reply can be seen.
+     */
+    private boolean auth(String arg) throws IOException {
+        if (submission == null) {
+            // spec section 7.6: the MTA port answers exactly as in v0.3
+            send(notImplemented());
+            return true;
+        }
+        if (clientName == null || !extended) {
+            // RFC 4954 §4: AUTH is an ESMTP extension, so it needs EHLO; RFC 5321 §4.2.4 503
+            send(outOfSequence("need EHLO first"));
+            return true;
+        }
+        if (!tls) {
+            // RFC 4954 §6, RFC 8314 §4.1: no AUTH over plain text; 538
+            send(Reply.of(538, "5.7.11", "Encryption required for requested authentication mechanism"));
+            return true;
+        }
+        if (tx.isOpen()) {
+            // RFC 4954 §4: AUTH is not permitted during a mail transaction; 503
+            send(outOfSequence("AUTH not allowed during a mail transaction"));
+            return true;
+        }
+        if (authenticated != null) {
+            // RFC 4954 §4: after a successful AUTH, no more AUTH commands; 503
+            send(outOfSequence("already authenticated"));
+            return true;
+        }
+        int space = arg.indexOf(' ');
+        String mechanism = (space < 0 ? arg : arg.substring(0, space)).toUpperCase(Locale.ROOT);
+        String initial = space < 0 ? null : arg.substring(space + 1).trim();
+        try {
+            return switch (mechanism) {
+                case "PLAIN" -> authPlain(initial);
+                case "LOGIN" -> authLogin(initial);
+                default -> {
+                    // RFC 4954 §4: 504 unrecognized authentication mechanism
+                    send(Reply.of(504, "5.5.4", "Unrecognized authentication type"));
+                    yield true;
+                }
+            };
+        } catch (AuthAborted e) {
+            return !e.endSession;
+        }
+    }
+
+    /** PLAIN (RFC 4616): one response {@code authzid NUL authcid NUL passwd}. */
+    private boolean authPlain(String initial) throws IOException, AuthAborted {
+        // RFC 4954 §4: without an initial response the server sends an empty challenge
+        byte[] message = response(initial, "");
+        Optional<SaslPlain> parsed = SaslPlain.parse(message);
+        Arrays.fill(message, (byte) 0);
+        if (parsed.isEmpty()) {
+            return authFailed("PLAIN");
+        }
+        SaslPlain plain = parsed.get();
+        try {
+            Optional<MailAddress> user =
+                    submission.authenticator().authenticate(plain.authcid(), plain.password());
+            if (user.isEmpty() || !mayActAs(plain.authzid(), plain.authcid())) {
+                return authFailed("PLAIN");
+            }
+            return authSucceeded("PLAIN", user.get());
+        } finally {
+            Arrays.fill(plain.password(), '\0');
+        }
+    }
+
+    /**
+     * RFC 4616 §2: an authzid other than the authcid asks to act as someone else, which Kkachi
+     * does not allow (spec section 7.4). Same means the same {@link MailAddress#key()}.
+     */
+    private static boolean mayActAs(String authzid, String authcid) {
+        if (authzid.isEmpty()) {
+            return true;
+        }
+        try {
+            return MailAddress.parse(authzid).key().equals(MailAddress.parse(authcid).key());
+        } catch (AddressSyntaxException e) {
+            return false;
+        }
+    }
+
+    /** LOGIN (not standardized, widely used): username and password in two exchanges. */
+    private boolean authLogin(String initial) throws IOException, AuthAborted {
+        byte[] name = response(initial, LOGIN_USERNAME);
+        byte[] secret = response(null, LOGIN_PASSWORD);
+        char[] password = null;
+        try {
+            String login = SaslPlain.decode(name, 0, name.length).toString();
+            CharBuffer chars = SaslPlain.decode(secret, 0, secret.length);
+            password = new char[chars.remaining()];
+            chars.get(password);
+            Arrays.fill(chars.array(), '\0');
+            Optional<MailAddress> user = submission.authenticator().authenticate(login, password);
+            return user.isPresent() ? authSucceeded("LOGIN", user.get()) : authFailed("LOGIN");
+        } catch (CharacterCodingException e) {
+            return authFailed("LOGIN"); // not UTF-8: a bad credential like any other
+        } finally {
+            Arrays.fill(secret, (byte) 0);
+            if (password != null) {
+                Arrays.fill(password, '\0');
+            }
+        }
+    }
+
+    /**
+     * The decoded client response: the initial response from the AUTH line when there is one,
+     * otherwise the line answering a {@code 334} challenge (RFC 4954 §4).
+     */
+    private byte[] response(String initial, String challenge) throws IOException, AuthAborted {
+        String text = initial;
+        if (text == null) {
+            // RFC 4954 §4: 334 with a base64 challenge
+            send(Reply.of(334, null, challenge));
+            Optional<String> line;
+            try {
+                line = reader.readLine();
+            } catch (LineTooLongException e) {
+                // RFC 4954 §4: exchange line over 12288 octets; 500 5.5.6 and the AUTH ends
+                send(Reply.of(500, "5.5.6", "Authentication Exchange line is too long"));
+                throw new AuthAborted(false);
+            } catch (SocketTimeoutException e) {
+                // RFC 5321 §4.5.3.2: server timeout; 421 and close
+                send(Reply.of(421, "4.4.2", config.hostname() + " Error: timeout exceeded"));
+                throw new AuthAborted(true);
+            }
+            if (line.isEmpty()) {
+                throw new AuthAborted(true); // EOF
+            }
+            text = line.get();
+            LOG.info(() -> "[" + id + "] < ***");
+            if (text.equals("*")) {
+                // RFC 4954 §4: "*" cancels the exchange; 501
+                send(Reply.of(501, "5.0.0", "Authentication cancelled"));
+                throw new AuthAborted(false);
+            }
+        }
+        if (text.equals("=")) {
+            return new byte[0]; // RFC 4954 §4: "=" is an empty response
+        }
+        try {
+            return Base64.getDecoder().decode(text);
+        } catch (IllegalArgumentException e) {
+            // RFC 4954 §4: a response that is not base64 is rejected with 501
+            send(Reply.of(501, "5.5.2", "Cannot decode response"));
+            throw new AuthAborted(false);
+        }
+    }
+
+    private boolean authSucceeded(String mechanism, MailAddress user) throws IOException {
+        authenticated = user;
+        LOG.info(() -> "[" + id + "] auth ok: method=" + mechanism + ", user=" + user);
+        // RFC 4954 §6: 235 authentication succeeded
+        send(Reply.of(235, "2.7.0", "Authentication successful"));
+        return true;
+    }
+
+    /** A failed AUTH: wait, then 535; the third failure closes the connection instead. */
+    private boolean authFailed(String mechanism) throws IOException {
+        authFailures++;
+        // spec section 8: the login name is not logged (it may be a mistyped password)
+        LOG.warning(() -> "[" + id + "] auth failed: method=" + mechanism + " from " + clientIp());
+        try {
+            Thread.sleep(submission.authFailureDelay());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+        if (authFailures >= MAX_AUTH_FAILURES) {
+            // RFC 5321 §3.8: 421 and close; spec section 7.4: too many failures
+            send(Reply.of(421, "4.7.0", "Error: too many authentication failures"));
+            return false;
+        }
+        // RFC 4954 §6: 535 authentication credentials invalid (the reason is not told)
+        send(Reply.of(535, "5.7.8", "Authentication credentials invalid"));
+        return true;
+    }
+
+    /** Ends an AUTH exchange whose reply has been sent (or that cannot get one). */
+    private static final class AuthAborted extends Exception {
+        private static final long serialVersionUID = 1L;
+        final boolean endSession;
+
+        AuthAborted(boolean endSession) {
+            super(null, null, false, false);
+            this.endSession = endSession;
+        }
     }
 
     private static Reply notImplemented() {
@@ -388,8 +611,7 @@ final class SmtpSession implements Session {
             // RFC 1870 §6: 552 message size exceeds fixed maximum
             return Reply.of(552, "5.3.4", "Message size exceeds fixed limit");
         }
-        String ip = rawSocket.getRemoteSocketAddress() instanceof InetSocketAddress a
-                ? a.getAddress().getHostAddress() : "unknown";
+        String ip = clientIp();
         ZonedDateTime now = ZonedDateTime.now();
         List<RecipientCopy> copies = new ArrayList<>();
         for (MailAddress rcpt : tx.recipients()) {
@@ -413,6 +635,12 @@ final class SmtpSession implements Session {
         }
         // RFC 5321 §4.1.1.4: 250 after the message is accepted
         return Reply.of(250, "2.0.0", "Ok: queued as " + queueId);
+    }
+
+    /** The peer IP address as text, or {@code unknown}. */
+    private String clientIp() {
+        return rawSocket.getRemoteSocketAddress() instanceof InetSocketAddress a
+                ? a.getAddress().getHostAddress() : "unknown";
     }
 
     /** The peer address, or null when the socket has no IP address; null is never trusted. */
@@ -566,6 +794,28 @@ final class SmtpSession implements Session {
         synchronized int buffered() {
             return count - pos;
         }
+    }
+
+    /** The command verb of a line, upper-cased. */
+    private static String verbOf(String text) {
+        int space = text.indexOf(' ');
+        return (space < 0 ? text : text.substring(0, space)).toUpperCase(Locale.ROOT);
+    }
+
+    /**
+     * Spec section 8: an AUTH line is logged as {@code AUTH <MECH> ***}, or {@code AUTH <MECH>}
+     * without an initial response, so that credentials never reach the log.
+     */
+    private static String maskAuth(String text) {
+        if (!verbOf(text).equals("AUTH")) {
+            return text;
+        }
+        String[] parts = text.trim().split(" +", 3);
+        if (parts.length < 2) {
+            return "AUTH";
+        }
+        String masked = "AUTH " + parts[1].toUpperCase(Locale.ROOT);
+        return parts.length > 2 ? masked + " ***" : masked;
     }
 
     /** Client text goes to the log: escape control chars (CR, ESC, ...) as {@code \xNN}. */

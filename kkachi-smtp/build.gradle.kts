@@ -6,6 +6,6 @@ plugins {
 
 dependencies {
     api(project(":kkachi-store"))
-    implementation(project(":kkachi-common"))
+    api(project(":kkachi-common")) // SubmissionConfig exposes kkachi.common.Authenticator
     testFixturesImplementation(project(":kkachi-common"))
 }
