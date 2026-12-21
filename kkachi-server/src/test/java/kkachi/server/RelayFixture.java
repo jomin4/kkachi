@@ -48,6 +48,7 @@ final class RelayFixture {
                 "mail_root = " + slashes(dir.resolve("maildir")),
                 "users_file = " + slashes(dir.resolve("users")),
                 "queue_directory = " + slashes(dir.resolve("queue")),
+                "submission_port = 0",
                 extra), StandardCharsets.UTF_8);
         return KkachiConfig.load(dir.resolve("kkachi.conf"));
     }
@@ -61,7 +62,8 @@ final class RelayFixture {
                 c.messageSizeLimit(), c.smtpdRecipientLimit(), c.smtpdTimeout(), c.mailRoot(), c.usersFile(),
                 c.logFile(), c.pop3Port(), c.pop3Timeout(), c.maildirInfoSeparator(), c.mynetworks(),
                 c.queueDirectory(), Duration.ofMillis(100), Duration.ofMillis(300), Duration.ofMinutes(1),
-                Duration.ofMillis(200), c.smtpClientPort(), c.defaultProcessLimit(), c.hopcountLimit());
+                Duration.ofMillis(200), c.smtpClientPort(), c.defaultProcessLimit(), c.hopcountLimit(),
+                c.submissionPort(), c.smtpdTlsKeystore(), c.smtpdTlsKeystorePassword());
     }
 
     /** A loopback port that nothing listens on (connections are refused). */

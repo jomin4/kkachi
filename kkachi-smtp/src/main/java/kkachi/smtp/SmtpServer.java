@@ -20,19 +20,20 @@ public final class SmtpServer implements AutoCloseable {
 
     /** The MTA port (spec section 7.6): no STARTTLS, no AUTH, exactly as in v0.3. */
     public SmtpServer(SmtpConfig config, RecipientPolicy policy, MailStore store) {
-        this(config, policy, store, null, "smtp");
+        this(config, policy, store, null, "smtp", "c");
     }
 
     /** The submission port (RFC 6409; spec section 7.1): STARTTLS, then AUTH. */
     public SmtpServer(SmtpConfig config, RecipientPolicy policy, MailStore store,
             SubmissionConfig submission) {
-        this(config, policy, store, Objects.requireNonNull(submission, "submission"), "submission");
+        // Own id prefix ([s1]) so that log lines of the two ports never share an id.
+        this(config, policy, store, Objects.requireNonNull(submission, "submission"), "submission", "s");
     }
 
     private SmtpServer(SmtpConfig config, RecipientPolicy policy, MailStore store,
-            SubmissionConfig submission, String name) {
+            SubmissionConfig submission, String name, String idPrefix) {
         this.config = config;
-        this.tcp = new TcpServer(name, "c", LOG,
+        this.tcp = new TcpServer(name, idPrefix, LOG,
                 (socket, id, onFinished) ->
                         new SmtpSession(socket, id, config, policy, store, submission, onFinished));
     }

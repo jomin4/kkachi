@@ -30,8 +30,9 @@ import kkachi.smtp.SmtpConfig;
 import kkachi.store.MaildirMailboxes;
 
 /**
- * Resolved settings of kkachi.conf (spec 6.2). Relative paths stay relative to the
- * working directory (spec 6.1).
+ * Resolved settings of kkachi.conf (spec 6.2; v0.4 spec 6.1 for the submission keys). Relative paths
+ * stay relative to the working directory (spec 6.1). {@link #toString()} shows the keystore password as
+ * {@code ***} ({@link Secret}).
  */
 public record KkachiConfig(
         String myhostname,
@@ -55,7 +56,10 @@ public record KkachiConfig(
         Duration queueRunDelay,
         int smtpClientPort,
         int defaultProcessLimit,
-        int hopcountLimit) {
+        int hopcountLimit,
+        int submissionPort,
+        Optional<Path> smtpdTlsKeystore,
+        Secret smtpdTlsKeystorePassword) {
 
     public KkachiConfig {
         mydestination = List.copyOf(mydestination);
@@ -70,7 +74,7 @@ public record KkachiConfig(
             "pop3_port", "pop3_timeout", "maildir_info_separator",
             "mynetworks", "queue_directory", "minimal_backoff_time", "maximal_backoff_time",
             "maximal_queue_lifetime", "queue_run_delay", "smtp_client_port", "default_process_limit",
-            "hopcount_limit");
+            "hopcount_limit", "submission_port", "smtpd_tls_keystore", "smtpd_tls_keystore_password");
     private static final Pattern IPV4 = Pattern.compile("(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})");
     private static final Pattern IPV6 = Pattern.compile("[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*");
     private static final Pattern TIMEOUT = Pattern.compile("(\\d+)([smh]?)");
@@ -127,6 +131,23 @@ public record KkachiConfig(
         if (pop3Port != 0 && pop3Port == smtpdPort) {
             throw error(name, "pop3_port", "must differ from smtpd_port");
         }
+        // RFC 6409 §3.1 names port 587; 2587 needs no admin rights. 0 picks a free port (tests).
+        int submissionPort = (int) number(name, p, "submission_port", 2587, 0, 65535);
+        if (submissionPort != 0 && submissionPort == smtpdPort) {
+            throw error(name, "submission_port", "must differ from smtpd_port");
+        }
+        if (submissionPort != 0 && submissionPort == pop3Port) {
+            throw error(name, "submission_port", "must differ from pop3_port");
+        }
+        // Spec 6.2: no keystore means no submission port; the file itself is read by TlsContexts at start.
+        String keystore = p.getProperty("smtpd_tls_keystore", "");
+        Secret keystorePassword = Secret.of(p.getProperty("smtpd_tls_keystore_password", ""));
+        if (!keystore.isEmpty() && keystorePassword.isEmpty()) {
+            throw error(name, "smtpd_tls_keystore_password", "required when smtpd_tls_keystore is set");
+        }
+        if (keystore.isEmpty() && !keystorePassword.isEmpty()) {
+            throw error(name, "smtpd_tls_keystore", "required when smtpd_tls_keystore_password is set");
+        }
         Duration minimalBackoff = queueTime(name, p, "minimal_backoff_time", "300s", Duration.ofSeconds(1));
         Duration maximalBackoff = queueTime(name, p, "maximal_backoff_time", "4000s", Duration.ofSeconds(1));
         if (maximalBackoff.compareTo(minimalBackoff) < 0) {
@@ -157,7 +178,10 @@ public record KkachiConfig(
                 // RFC 5321 §4.5.4: 25 is the standard SMTP port of the receiving server.
                 (int) number(name, p, "smtp_client_port", 25, 1, 65535),
                 (int) number(name, p, "default_process_limit", 10, 1, Integer.MAX_VALUE),
-                (int) number(name, p, "hopcount_limit", 50, 1, Integer.MAX_VALUE));
+                (int) number(name, p, "hopcount_limit", 50, 1, Integer.MAX_VALUE),
+                submissionPort,
+                keystore.isEmpty() ? Optional.empty() : Optional.of(path(name, "smtpd_tls_keystore", keystore)),
+                keystorePassword);
     }
 
     /** Loads the users file and checks domains and postmaster against mydestination (spec 6.3). */
@@ -191,6 +215,12 @@ public record KkachiConfig(
 
     public SmtpConfig toSmtpConfig() {
         return new SmtpConfig(myhostname, inetInterfaces, smtpdPort, messageSizeLimit,
+                smtpdTimeout, mydestination.get(0));
+    }
+
+    /** The receiving port's settings with the submission port number (spec 9: same host, limits and timeout). */
+    public SmtpConfig toSubmissionSmtpConfig() {
+        return new SmtpConfig(myhostname, inetInterfaces, submissionPort, messageSizeLimit,
                 smtpdTimeout, mydestination.get(0));
     }
 
