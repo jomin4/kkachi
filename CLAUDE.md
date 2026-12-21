@@ -48,15 +48,15 @@ Java 로 다시 만드는 **학습용 미니 메일서버**입니다. 운영용�
   POP3 테스트 도우미(`Pop3TestClient`, `Pop3ServerFixture`)는 `kkachi-pop3` 의 testFixtures,
   큐 테스트 도우미(`FakeMxResolver`, `ScriptedSmtpServer`, `RecordingTransport`)는 `kkachi-queue` 의 testFixtures 에 있습니다.
 - 테스트: JUnit Jupiter + AssertJ.
-- CI: `.github/workflows/build.yml` (GitHub Actions, `./gradlew build`). GitHub 레포를 만든 뒤부터 동작합니다.
+- CI: `.github/workflows/build.yml` (GitHub Actions, `./gradlew build`). push 와 PR 마다 돕니다.
 - `./gradlew dockerTest` 는 Docker 두 동네 시험(`docker/`)입니다. Docker 엔진과 `PATH` 의 Java 21 이상이 필요하고 `build` · `check` 에는 들어가지 않습니다.
 - 실행 jar `kkachi-server/build/libs/kkachi-server.jar` 는 의존 모듈을 모두 담은 단일 jar 입니다 (Docker 이미지가 이것을 복사).
 - 자세한 결정 근거: `docs/superpowers/specs/2026-12-17-v0.1-smtp-maildir-design.md`, `docs/superpowers/specs/2026-12-18-v0.2-pop3-design.md`,
   `docs/superpowers/specs/2026-12-18-v0.3-queue-relay-design.md`,
   `docs/superpowers/specs/2026-12-20-v0.4-submission-auth-tls-design.md`
 
-## 레포 주인이 직접 바꿀 곳
+## GitHub 레포
 
-- `LICENSE` 의 저작권자 이름 (현재 `Kkachi contributors`)
-- GitHub 레포를 만든 뒤 README 배지를 레포 주소 기반 배지(빌드, 릴리스)로 교체
-- GitHub 레포 Settings → Social preview 에 `assets/banner.png` 업로드
+- 주소: https://github.com/jomin4/kkachi (public). push 는 사용자가 요청할 때만 합니다.
+- 버전을 마치면 태그 `vX.Y.Z` 와 GitHub 릴리스(본문은 CHANGELOG 의 해당 절)를 만듭니다. README 의 릴리스 배지가 최신 릴리스를 읽습니다.
+- 레포 주인이 직접 할 곳: Settings → Social preview 에 `assets/banner.png` 업로드

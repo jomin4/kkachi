@@ -15,7 +15,8 @@
 <p align="center">
   <img src="https://img.shields.io/badge/language-Java-151515" alt="Java">
   <img src="https://img.shields.io/badge/license-MIT-151515" alt="MIT License">
-  <img src="https://img.shields.io/badge/status-v0.4%20released-2f6db5" alt="status">
+  <a href="https://github.com/jomin4/kkachi/actions/workflows/build.yml"><img src="https://github.com/jomin4/kkachi/actions/workflows/build.yml/badge.svg" alt="build"></a>
+  <a href="https://github.com/jomin4/kkachi/releases/latest"><img src="https://img.shields.io/github/v/release/jomin4/kkachi?color=2f6db5" alt="release"></a>
   <img src="https://img.shields.io/badge/purpose-learning-767676" alt="learning project">
 </p>
 
