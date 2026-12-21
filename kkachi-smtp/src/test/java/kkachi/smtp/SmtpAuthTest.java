@@ -267,14 +267,22 @@ class SmtpAuthTest {
             assertThat(c.readReply()).startsWith("504");
             c.send("AUTH" + ALICE_PLAIN + "\r\n");
             assertThat(c.readReply()).startsWith("500");
+            // a short, token-shaped credential in the mechanism slot ("\0a\0b" is AGEAYg==)
+            c.send("AUTH AGEAYg\r\n");
+            assertThat(c.readReply()).startsWith("504");
+            // only PLAIN and LOGIN are ever named in the log
+            c.send("AUTH CRAM-MD5 x\r\n");
+            assertThat(c.readReply()).isEqualTo("504 5.5.4 Unrecognized authentication type\r\n");
             c.send("QUIT\r\n");
             c.readReply();
             List<String> messages = List.copyOf(log.messages);
             String upper = ALICE_PLAIN.toUpperCase(java.util.Locale.ROOT);
             assertThat(messages).noneSatisfy(m -> assertThat(m).containsAnyOf(
                     ALICE_PLAIN, upper, ALICE_PLAIN.substring(0, 12), upper.substring(0, 12)));
+            assertThat(messages).noneSatisfy(m ->
+                    assertThat(m.toUpperCase(java.util.Locale.ROOT)).containsAnyOf("AGEAYG", "CRAM-MD5"));
             assertThat(messages.stream().filter(m -> m.endsWith("< AUTH PLAIN ***"))).hasSize(4);
-            assertThat(messages.stream().filter(m -> m.endsWith("< AUTH ***"))).hasSize(2);
+            assertThat(messages.stream().filter(m -> m.endsWith("< AUTH ***"))).hasSize(4);
         }
     }
 

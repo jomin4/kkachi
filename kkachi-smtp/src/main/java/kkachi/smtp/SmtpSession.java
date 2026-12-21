@@ -819,8 +819,8 @@ final class SmtpSession implements Session {
         if (rest.isBlank()) {
             return "AUTH";
         }
-        // RFC 4422 §3.1: a mechanism name is 1 to 20 of A-Z, 0-9, "-", "_"; only such a token
-        // is shown, so a credential sent in its place is not logged
+        // Only the mechanisms we offer (RFC 4954 §3: PLAIN, LOGIN) are shown; any other token may
+        // be a credential sent in the mechanism's place, so it is never logged
         Matcher mech = AUTH_MECHANISM.matcher(rest);
         if (!mech.matches()) {
             return "AUTH ***";
@@ -832,9 +832,9 @@ final class SmtpSession implements Session {
     /** A line starting with AUTH (any case, even glued on), after any blanks or control chars. */
     private static final Pattern AUTH_LINE =
             Pattern.compile("(?is)[\\s\\x00-\\x1f]*AUTH(.*)");
-    /** The mechanism token after AUTH, then whatever follows it (one blank or control char). */
+    /** PLAIN or LOGIN after AUTH, then whatever follows it (after a blank or control char). */
     private static final Pattern AUTH_MECHANISM =
-            Pattern.compile("(?s)[\\s\\x00-\\x1f]+([A-Za-z0-9_-]{1,20})((?:[\\s\\x00-\\x1f].*)?)");
+            Pattern.compile("(?is)[\\s\\x00-\\x1f]+(PLAIN|LOGIN)((?:[\\s\\x00-\\x1f].*)?)");
 
     /** Client text goes to the log: escape control chars (CR, ESC, ...) as {@code \xNN}. */
     private static String escapeControls(String text) {
