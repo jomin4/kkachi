@@ -78,8 +78,7 @@ Postfix + Dovecot 의 핵심 구조를 Java 로 다시 만든, 학습용 미니 
 - [x] 제출 전용 포트에서 `STARTTLS` 를 지원한다. (테스트용 자체 서명 인증서)
 - [x] TLS 연결 이후에만 `AUTH PLAIN` / `AUTH LOGIN` 을 허용한다.
 - [x] 인증한 사용자만 외부 도메인으로 보낼 수 있다.
-- [ ] 확인 방법: Thunderbird 에서 로그인해서 보낸 메일이 v0.3 경로로 다른 Kkachi 에 도착한다.
-      (Thunderbird 확인 전: 구현과 `dockerTest` 확인 6 · 7 은 준비됨, 사용자 확인 대기)
+- [x] 확인 방법: Thunderbird 에서 로그인해서 보낸 메일이 v0.3 경로로 다른 Kkachi 에 도착한다. (2026-12-21, Thunderbird 162 로 확인)
 
 ## 6. 하지 않을 것 (결정됨)
 

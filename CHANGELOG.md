@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-21
+
 ### Added
 
 - 제출 포트 (`submission_port`, 기본 2587): 같은 smtpd 를 제출 설정으로 한 번 더 띄움 (Postfix `master.cf` 의 submission). 받기 포트(2525)의 동작은 v0.3 그대로
